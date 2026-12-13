@@ -1,6 +1,6 @@
 //! 配色与背景（与福禄天气同一套视觉基调）
 
-use egui::{Color32, CornerRadius, Rect, Shape, Stroke, StrokeKind, Painter};
+use egui::{Color32, Painter, Rect, Shape};
 
 pub const TXT: Color32 = Color32::from_rgb(233, 240, 255);
 pub const MUTED: Color32 = Color32::from_rgb(160, 176, 210);
@@ -13,10 +13,6 @@ pub const GOOD: Color32 = Color32::from_rgb(122, 219, 155);
 pub const BAD: Color32 = Color32::from_rgb(255, 138, 128);
 
 pub const BG_TOP: Color32 = Color32::from_rgb(9, 17, 40);
-
-pub fn card_bg() -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 255, 255, 12)
-}
 
 pub fn card_stroke() -> Color32 {
     Color32::from_rgba_unmultiplied(255, 255, 255, 38)
@@ -31,14 +27,4 @@ pub fn background(painter: &Painter, rect: Rect) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
-}
-
-pub fn card(painter: &Painter, rect: Rect, radius: u8) {
-    painter.rect_filled(rect, CornerRadius::same(radius), card_bg());
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(radius),
-        Stroke::new(1.0, card_stroke()),
-        StrokeKind::Inside,
-    );
 }
