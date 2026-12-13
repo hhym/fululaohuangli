@@ -51,7 +51,15 @@ fn install_fonts(ctx: &egui::Context) {
 
 struct AlmanacApp {
     st: CalState,
+    /// 七日条缓存：（基准日, 数据）
+    week: Option<(chrono::NaiveDate, Vec<extras::WeekItem>)>,
+    /// 当月节气缓存：（年, 月, 数据）
+    jq: Option<(i32, u32, Vec<String>)>,
 }
+
+/// lunar_rust 内置宜忌大表首次访问要解析约 1.3 s，放到后台线程做，
+/// 完成前界面只显示加载提示，避免首帧卡死。
+static WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl AlmanacApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -66,7 +74,19 @@ impl AlmanacApp {
             .unwrap_or("day");
         let mut st = CalState::default();
         st.open_with(view);
-        Self { st }
+
+        let ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let _ = lunar::today(); // 触发一次大表解析
+            WARMED.store(true, std::sync::atomic::Ordering::SeqCst);
+            ctx.request_repaint();
+        });
+
+        Self {
+            st,
+            week: None,
+            jq: None,
+        }
     }
 }
 
@@ -84,6 +104,17 @@ impl eframe::App for AlmanacApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let rect = ui.max_rect();
         theme::background(ui.painter(), rect);
+
+        if !WARMED.load(std::sync::atomic::Ordering::SeqCst) {
+            ui.add_space(rect.height() * 0.42);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(TXT));
+                ui.add_space(8.0);
+                ui.label(RichText::new("正在整理黄历数据…").size(12.0).color(MUTED));
+            });
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+            return;
+        }
 
         let pad = (rect.height() * 0.03).clamp(10.0, 26.0);
         ui.add_space(pad);
@@ -120,11 +151,19 @@ impl eframe::App for AlmanacApp {
             if matches!(self.st.view_of(), calendar::View::Day) {
                 ui.add_space(12.0);
                 let today = chrono::Local::now().date_naive();
+                if self.week.as_ref().map(|(d, _)| *d) != Some(today) {
+                    self.week = Some((today, extras::week_items(today)));
+                }
+                if self.jq.as_ref().map(|(y, m, _)| (*y, *m)) != Some((today.year(), today.month())) {
+                    self.jq = Some((today.year(), today.month(), extras::month_jieqi_items(today.year(), today.month())));
+                }
+                let week = &self.week.as_ref().unwrap().1;
+                let jq = &self.jq.as_ref().unwrap().2;
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(656.0);
-                    extras::week_strip(ui, today);
+                    extras::week_strip(ui, week);
                     ui.add_space(8.0);
-                    extras::month_jieqi(ui, today.year(), today.month());
+                    extras::month_jieqi(ui, jq);
                 });
             }
         });
@@ -141,7 +180,58 @@ impl eframe::App for AlmanacApp {
     }
 }
 
+/// 自检：量化「日历视图一帧」的计算成本（结果写到 selfcheck.txt）
+fn selfcheck() {
+    use std::time::Instant;
+    let mut out = String::new();
+    let today = chrono::Local::now().date_naive();
+
+    let t = Instant::now();
+    let _ = lunar::today();
+    out.push_str(&format!("首次解析宜忌大表      {:>8.1} ms\n", t.elapsed().as_secs_f64() * 1000.0));
+
+    let n = 20;
+    let t = Instant::now();
+    for _ in 0..n {
+        let _ = lunar::of(today);
+    }
+    out.push_str(&format!("单日 lunar::of        {:>8.2} ms\n", t.elapsed().as_secs_f64() * 1000.0 / n as f64));
+
+    let t = Instant::now();
+    for _ in 0..n {
+        let _ = extras::week_items(today);
+    }
+    out.push_str(&format!("七日条（7 天）        {:>8.2} ms\n", t.elapsed().as_secs_f64() * 1000.0 / n as f64));
+
+    let t = Instant::now();
+    for _ in 0..n {
+        let _ = extras::month_jieqi_items(today.year(), today.month());
+    }
+    out.push_str(&format!("当月节气（31 天）     {:>8.2} ms\n", t.elapsed().as_secs_f64() * 1000.0 / n as f64));
+
+    // 抽取若干日期做数据核对
+    for (y, m, d) in [(2026, 12, 13), (2026, 1, 5), (2027, 6, 20), (1990, 3, 8)] {
+        if let Some(day) = chrono::NaiveDate::from_ymd_opt(y, m, d) {
+            let l = lunar::of(day);
+            out.push_str(&format!(
+                "\n{} {} {} | 宜 {}\n                忌 {}\n",
+                l.date, l.day_gz, l.lunar, l.yi, l.ji
+            ));
+        }
+    }
+
+    let p = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("selfcheck.txt")))
+        .unwrap_or_else(|| std::path::PathBuf::from("selfcheck.txt"));
+    let _ = std::fs::write(p, out);
+}
+
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--selfcheck") {
+        selfcheck();
+        return Ok(());
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([760.0, 680.0])
