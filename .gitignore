@@ -1,0 +1,8 @@
+/target
+*.png
+build*.log
+build*.err
+dbg.out
+dbg.err
+shot*.ps1
+click*.ps1

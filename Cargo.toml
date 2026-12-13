@@ -1,0 +1,17 @@
+[package]
+name = "fululaohuangli"
+version = "0.1.0"
+edition = "2024"
+description = "福禄老黄历 — 基于 Rust + egui 的万年历 / 甲子 / 老黄历桌面应用"
+license = "MIT"
+repository = "https://github.com/hhym/fululaohuangli"
+
+[dependencies]
+chrono = "0.4.46"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.38.0"
+lunar_rust = "1.0.1"
+
+[profile.release]
+opt-level = 2
+strip = true
