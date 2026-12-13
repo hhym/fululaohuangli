@@ -5,6 +5,7 @@ use lunar_rust::lunar::LunarRefHelper;
 use lunar_rust::solar::{self, SolarRefHelper};
 
 #[derive(Clone, Default, Debug)]
+#[allow(dead_code)]
 pub struct Lunar {
     pub date: String,
     pub month_day: String,
