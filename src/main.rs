@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod calendar;
+mod chouqian;
 mod clock;
 mod extras;
 mod lunar;
@@ -23,6 +24,9 @@ fn install_fonts(ctx: &egui::Context) {
         "C:/Windows/Fonts/msyhbd.ttc",
         "C:/Windows/Fonts/simhei.ttf",
         "C:/Windows/Fonts/simsun.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
     ];
     for path in candidates {
         if let Ok(bytes) = std::fs::read(path) {
@@ -61,6 +65,8 @@ fn theme_from_args() -> Option<usize> {
 
 struct AlmanacApp {
     st: CalState,
+    /// 签筒
+    qian: chouqian::QianState,
     /// 七日条缓存：(基准日, 数据)
     week: Option<(chrono::NaiveDate, Vec<extras::WeekItem>)>,
     /// 当月节气缓存：(年, 月, 数据)
@@ -88,6 +94,18 @@ impl AlmanacApp {
         let mut st = CalState::default();
         st.open_with(view);
 
+        // --qian=关帝 启动即抽一签（也方便截图核对）
+        let mut qian = chouqian::QianState::default();
+        if let Some(name) = std::env::args()
+            .skip(1)
+            .find_map(|a| a.strip_prefix("--qian=").map(|s| s.to_owned()))
+        {
+            if let Some(i) = chouqian::index_of(&name) {
+                qian.cat = i;
+            }
+            qian.draw(&cc.egui_ctx);
+        }
+
         let ctx = cc.egui_ctx.clone();
         std::thread::spawn(move || {
             let _ = lunar::today(); // 触发一次大表解析
@@ -97,6 +115,7 @@ impl AlmanacApp {
 
         Self {
             st,
+            qian,
             week: None,
             jq: None,
         }
@@ -172,10 +191,14 @@ impl eframe::App for AlmanacApp {
             let spare = (rect.height() - pad * 2.0 - 96.0 - est).max(0.0);
             ui.add_space((spare * 0.28).min(40.0));
             ui.vertical_centered(|ui| {
-                ui.set_max_width(760.0);
+                ui.set_max_width(1120.0);
                 ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(2.0);
-                ui.label(RichText::new("万年历 · 六十甲子 · 宜忌冲煞").size(11.5).color(th::dim()));
+                ui.label(
+                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十一栏灵签")
+                        .size(11.5)
+                        .color(th::dim()),
+                );
                 ui.add_space(6.0);
 
                 // 时间显示：本地时钟 + 时辰干支
@@ -183,39 +206,56 @@ impl eframe::App for AlmanacApp {
 
                 ui.add_space(pad * 0.5);
 
-                let frame = egui::Frame::new()
-                    .fill(th::ink(10))
-                    .stroke(Stroke::new(1.0, th::card_stroke()))
-                    .corner_radius(CornerRadius::same(16))
-                    .inner_margin(egui::Margin::symmetric(18, 16));
-                frame.show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let w = ui.available_width().min(620.0);
-                        ui.set_min_width(w);
-                        ui.set_max_width(w);
-                        self.st.ui(ui);
-                    });
-                });
-
-                // 日历视图内容短，用未来七日 + 当月节气把下半屏填起来
-                if matches!(self.st.view_of(), calendar::View::Day) {
-                    ui.add_space(8.0);
+                // 未来七日 + 当月节气：只在日历视图画，宽窗时归到左列
+                let show_extras = matches!(self.st.view_of(), calendar::View::Day);
+                if show_extras {
                     let today = chrono::Local::now().date_naive();
                     if self.week.as_ref().map(|(d, _)| *d) != Some(today) {
                         self.week = Some((today, extras::week_items(today)));
                     }
                     if self.jq.as_ref().map(|(y, m, _)| (*y, *m)) != Some((today.year(), today.month())) {
-                        self.jq = Some((today.year(), today.month(), extras::month_jieqi_items(today.year(), today.month())));
+                        self.jq = Some((
+                            today.year(),
+                            today.month(),
+                            extras::month_jieqi_items(today.year(), today.month()),
+                        ));
                     }
-                    let week = &self.week.as_ref().unwrap().1;
-                    let jq = &self.jq.as_ref().unwrap().2;
-                    ui.vertical_centered(|ui| {
-                        ui.set_max_width(656.0);
-                        extras::week_strip(ui, week);
-                        ui.add_space(6.0);
-                        extras::month_jieqi(ui, jq);
-                    });
                 }
+
+                // 年历 / 月历 / 日历 都在左，签筒固定并排在右，不另起一块
+                ui.horizontal_top(|ui| {
+                    let lw = (ui.available_width() - 432.0).clamp(524.0, 660.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(lw + 36.0);
+                        card().show(ui, |ui| {
+                            ui.set_width(lw);
+                            ui.vertical_centered(|ui| {
+                                ui.set_max_width(lw);
+                                self.st.ui(ui);
+                            });
+                        });
+                        if show_extras {
+                            ui.add_space(8.0);
+                            ui.vertical_centered(|ui| {
+                                ui.set_max_width(lw + 36.0);
+                                if let Some((_, week)) = &self.week {
+                                    extras::week_strip(ui, week);
+                                }
+                                ui.add_space(6.0);
+                                if let Some((_, _, jq)) = &self.jq {
+                                    extras::month_jieqi(ui, jq);
+                                }
+                            });
+                        }
+                    });
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width(420.0);
+                        card().show(ui, |ui| {
+                            self.qian.ui(ui);
+                        });
+                    });
+                });
             });
             });
 
@@ -290,15 +330,34 @@ fn selfcheck() {
     let _ = std::fs::write(p, out);
 }
 
+/// 统一的卡片外观：日历与签筒共用
+fn card() -> egui::Frame {
+    egui::Frame::new()
+        .fill(th::ink(10))
+        .stroke(Stroke::new(1.0, th::card_stroke()))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(egui::Margin::symmetric(18, 16))
+}
+
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--chouqian-check") {
+        let p = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join("chouqian_check.txt")))
+            .unwrap_or_else(|| std::path::PathBuf::from("chouqian_check.txt"));
+        let txt = chouqian::check_text();
+        let _ = std::fs::write(&p, &txt);
+        println!("{txt}");
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--selfcheck") {
         selfcheck();
         return Ok(());
     }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 930.0])
-            .with_min_inner_size([560.0, 640.0])
+            .with_inner_size([1240.0, 980.0])
+            .with_min_inner_size([1020.0, 700.0])
             .with_title("福禄老黄历"),
         ..Default::default()
     };
