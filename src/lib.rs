@@ -127,19 +127,44 @@ impl AlmanacApp {
         }
     }
 
+    /// 窄屏专用：底部固定一栏主题胶囊（右对齐），不遮挡内容
+    fn theme_pills_bar(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (i, t) in th::ALL.iter().enumerate().rev() {
+                    let on = i == th::index();
+                    let mut text = RichText::new(t.name).size(9.5);
+                    if on {
+                        text = text.color(t.accent).strong();
+                    } else {
+                        text = text.color(th::dim());
+                    }
+                    if ui.selectable_label(on, text).clicked() && !on {
+                        th::set(i);
+                        th::apply(ui.ctx());
+                        th::save();
+                    }
+                }
+            });
+        });
+    }
+
     /// 右下角主题切换：点一下即换，选择记到 %APPDATA%\fululaohuangli\theme.txt
     fn theme_pills(&self, ctx: &egui::Context) {
+        let w = ctx.content_rect().width();
+        let tight = w < 520.0;
         egui::Area::new(egui::Id::unique("theme-pills"))
             .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -8.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    if ctx.content_rect().width() >= 620.0 {
+                    ui.spacing_mut().item_spacing.x = if tight { 2.0 } else { 4.0 };
+                    if w >= 620.0 {
                         ui.label(RichText::new("主题").size(10.0).color(th::dim()));
                     }
                     for (i, t) in th::ALL.iter().enumerate() {
                         let on = i == th::index();
-                        let mut text = RichText::new(t.name).size(10.0);
+                        let mut text = RichText::new(t.name).size(if tight { 9.0 } else { 10.0 });
                         if on {
                             text = text.color(t.accent).strong();
                         } else {
@@ -183,10 +208,20 @@ impl eframe::App for AlmanacApp {
             return;
         }
 
+        // 窄屏把主题条做成真正压在底部的固定栏，滚动区让出它的高度，
+        // 不然主题胶囊会浮在七日条上面，点哪都串
+        let bar = rect.width() < 470.0;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
+            .max_height(if bar {
+                (rect.height() - 34.0 - safe_bottom()).max(180.0)
+            } else {
+                f32::INFINITY
+            })
             .show(ui, |ui| {
             let pad = (rect.height() * 0.03).clamp(10.0, 26.0);
+            // 手机是全屏（edge-to-edge）窗口，顶部要自己让出状态栏
+            ui.add_space(safe_top());
             ui.add_space(pad * 0.6);
             // 视图内容高度差别很大，按估算给一点上下留白，避免日历视图下半屏空着
             let est = match self.st.view_of() {
@@ -197,7 +232,9 @@ impl eframe::App for AlmanacApp {
             let spare = (rect.height() - pad * 2.0 - 96.0 - est).max(0.0);
             ui.add_space((spare * 0.28).min(40.0));
             ui.vertical_centered(|ui| {
-                ui.set_max_width(1120.0);
+                // 上限 1120 只在大屏上起约束作用；窄屏必须跟着窗口走，
+                // 否则 available_width 会一直报 1120，卡片和时钟都按 640 排，两侧被裁
+                ui.set_max_width(rect.width().min(1120.0));
                 ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(2.0);
                 ui.label(
@@ -217,17 +254,20 @@ impl eframe::App for AlmanacApp {
                 //  · 抽签模式（签筒展开）—— 日历主体整体收掉，签筒独占整张卡
                 // 与上方时间条同宽（时钟卡 min(avail, 640)），上下一条竖列对齐；
                 // 卡片自身左右内边距 18 + 1px 描边，所以内容宽要减掉
-                let total = ui.available_width().min(640.0 - 38.0);
+                let total = (ui.available_width() - 38.0).max(240.0).min(602.0);
                 card().show(ui, |ui| {
                     ui.set_width(total);
                     if self.qian.open {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("签筒")
-                                    .size(14.0)
-                                    .strong()
-                                    .color(th::txt()),
-                            );
+                            // 窄屏不再重复写「签筒」，把宽度让给右侧控件
+                            if !narrow(ui) {
+                                ui.label(
+                                    RichText::new("签筒")
+                                        .size(14.0)
+                                        .strong()
+                                        .color(th::txt()),
+                                );
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -289,6 +329,9 @@ impl eframe::App for AlmanacApp {
 
                     }
                 });
+                if narrow(ui) {
+                    ui.add_space(6.0);
+                }
             });
             });
 
@@ -302,8 +345,11 @@ impl eframe::App for AlmanacApp {
                 th::dim(),
             );
         }
-        self.theme_pills(ui.ctx());
-
+        if bar {
+            self.theme_pills_bar(ui);
+        } else {
+            self.theme_pills(ui.ctx());
+        }
 
         // 秒数要走字，250 ms 一帧足够，也不至于空转
         ui.ctx().request_repaint_after(Duration::from_millis(250));
@@ -363,6 +409,21 @@ fn selfcheck() {
     let _ = std::fs::write(p, out);
 }
 
+/// 窄屏（手机竖屏约 360 逻辑点）判定：导航、日历网格、宜忌都要换一套排法
+pub(crate) fn narrow(ui: &egui::Ui) -> bool {
+    ui.available_width() < 470.0
+}
+
+/// 状态栏留白：安卓全屏窗口里标题会被状态栏压住，桌面上不需要
+fn safe_top() -> f32 {
+    if cfg!(target_os = "android") { 30.0 } else { 0.0 }
+}
+
+/// 底部手势条留白，别让主题胶囊贴到系统手势区
+fn safe_bottom() -> f32 {
+    if cfg!(target_os = "android") { 16.0 } else { 0.0 }
+}
+
 /// 统一的卡片外观：日历与签筒共用
 fn card() -> egui::Frame {
     egui::Frame::new()
@@ -388,10 +449,22 @@ pub fn run_desktop() -> eframe::Result<()> {
         selfcheck();
         return Ok(());
     }
+    // 调试用：FLH_SIZE=360x800 指定窗口逻辑尺寸（在 360×800 这种手机尺寸下核对布局）
+    let (mut w, mut h) = (1240.0_f32, 980.0_f32);
+    let mut min = (1020.0_f32, 700.0_f32);
+    if let Ok(s) = std::env::var("FLH_SIZE") {
+        if let Some((a, b)) = s.split_once('x') {
+            if let (Ok(a), Ok(b)) = (a.parse::<f32>(), b.parse::<f32>()) {
+                w = a;
+                h = b;
+                min = (a, b);
+            }
+        }
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1240.0, 980.0])
-            .with_min_inner_size([1020.0, 700.0])
+            .with_inner_size([w, h])
+            .with_min_inner_size([min.0, min.1])
             .with_title("福禄老黄历"),
         ..Default::default()
     };

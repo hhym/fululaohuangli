@@ -159,6 +159,35 @@ impl CalState {
     /// 顶栏：左「年历 / 月历 / 日历」，右「签到环 · 今天 · ‹ ›」
     /// `right` 会在「今天」左边再排一截控件（签筒开关用）
     pub fn header_ui(&mut self, ui: &mut egui::Ui, mut right: impl FnMut(&mut egui::Ui)) {
+        // 手机竖屏：两排。上排视图切换 + 翻页/今天，下排签筒控件，避免挤成一团溢出
+        if crate::narrow(ui) {
+            ui.horizontal(|ui| {
+                for (v, name) in [(View::Year, "年历"), (View::Month, "月历"), (View::Day, "日历")] {
+                    if ui.selectable_label(self.view == v, name).clicked() {
+                        self.view = v;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("》").clicked() {
+                        self.step(1);
+                    }
+                    if ui.button("《").clicked() {
+                        self.step(-1);
+                    }
+                    if ui.button("今天").clicked() {
+                        self.open_today_keep_view();
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            // 必须套一层 horizontal，否则 right_to_left 会吃掉剩余整块高度、把控件摆到卡片中间
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    right(ui);
+                });
+            });
+            return;
+        }
         ui.horizontal(|ui| {
             for (v, name) in [(View::Year, "年历"), (View::Month, "月历"), (View::Day, "日历")] {
                 if ui.selectable_label(self.view == v, name).clicked() {
@@ -218,13 +247,22 @@ impl CalState {
             );
         });
         ui.add_space(6.0);
-        let cw = ((ui.available_width() - 24.0) / 4.0).floor().clamp(90.0, 160.0);
-        let ch = (cw * 0.64).clamp(70.0, 100.0);
+        // 窄屏改 3 列：4 列时「丙午年 庚子月」会串到隔壁格子
+        let cols = if crate::narrow(ui) { 3 } else { 4 };
+        let cw = ((ui.available_width() - 24.0) / cols as f32)
+            .floor()
+            .clamp(58.0, 160.0);
+        // 窄屏格子高一点，四行字才不叠在一起
+        let ch = if crate::narrow(ui) {
+            (cw * 0.80).clamp(70.0, 110.0)
+        } else {
+            (cw * 0.64).clamp(60.0, 100.0)
+        };
         let mut pick: Option<u32> = None;
-        for row in 0..3 {
+        for row in 0..(12 / cols) {
             ui.horizontal(|ui| {
-                for col in 0..4 {
-                    let idx = row * 4 + col;
+                for col in 0..cols {
+                    let idx = row * cols + col;
                     let m = &months[idx];
                     let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
                     let p = ui.painter();
@@ -235,32 +273,33 @@ impl CalState {
                     };
                     p.rect_filled(rect.shrink(3.0), CornerRadius::same(10), bg);
                     let cx = rect.center().x;
+                    let nar = crate::narrow(ui);
                     p.text(
                         pos2(cx, rect.top() + ch * 0.10),
                         Align2::CENTER_TOP,
                         format!("{}月", m.month),
-                        FontId::proportional(17.0),
+                        FontId::proportional(if nar { 15.5 } else { 17.0 }),
                         th::txt(),
                     );
                     p.text(
-                        pos2(cx, rect.top() + ch * 0.36),
+                        pos2(cx, rect.top() + ch * 0.34),
                         Align2::CENTER_TOP,
                         &m.lunar,
-                        FontId::proportional(11.5),
+                        FontId::proportional(if nar { 10.0 } else { 11.5 }),
                         th::muted(),
                     );
                     p.text(
-                        pos2(cx, rect.top() + ch * 0.55),
+                        pos2(cx, rect.top() + ch * (if nar { 0.54 } else { 0.55 })),
                         Align2::CENTER_TOP,
                         &m.gz,
-                        FontId::proportional(10.5),
+                        FontId::proportional(if nar { 9.5 } else { 10.5 }),
                         th::accent(),
                     );
                     p.text(
-                        pos2(cx, rect.top() + ch * 0.74),
+                        pos2(cx, rect.top() + ch * (if nar { 0.76 } else { 0.74 })),
                         Align2::CENTER_TOP,
                         &m.jq,
-                        FontId::proportional(9.5),
+                        FontId::proportional(if nar { 9.0 } else { 9.5 }),
                         th::dim(),
                     );
                     if resp.clicked() {
@@ -291,7 +330,7 @@ impl CalState {
         });
         ui.add_space(6.0);
 
-        let cw = ((ui.available_width() - 24.0) / 7.0).floor().clamp(46.0, 92.0);
+        let cw = ((ui.available_width() - 24.0) / 7.0).floor().clamp(32.0, 92.0);
         let ch = (cw * 0.64).clamp(40.0, 58.0);
         ui.horizontal(|ui| {
             for (i, w) in ["一", "二", "三", "四", "五", "六", "日"].iter().enumerate() {
@@ -367,7 +406,9 @@ fn day_ui(&mut self, ui: &mut egui::Ui) {
         ui.add_space(2.0);
 
         // 超大日号 + 两侧竖排干支 + 左右翻页
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), Sense::hover());
+        let nar = crate::narrow(ui);
+        let hero_h = if nar { 78.0 } else { 92.0 };
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), hero_h), Sense::hover());
         let p = ui.painter().clone();
         let cy = rect.center().y;
         // 同位置错开 1.5px 再写一遍，凑出厚重的朱红大日
@@ -376,24 +417,29 @@ fn day_ui(&mut self, ui: &mut egui::Ui) {
                 pos2(rect.center().x + off, cy - 4.0),
                 Align2::CENTER_CENTER,
                 d.day().to_string(),
-                FontId::proportional(94.0),
+                FontId::proportional(if nar { 72.0 } else { 94.0 }),
                 th::seal(),
             );
         }
 
-        let lh = 14.0;
-        let lx = rect.left() + 20.0;
-        let ly = cy - (lh * 8.0 + 10.0) * 0.5;
-        let ly = vtext(&p, lx, ly, &format!("{}年", y_gz), 11.5, th::muted(), lh);
-        vtext(&p, lx, ly + 10.0, &format!("{}月", m_gz), 11.5, th::muted(), lh);
+        // 宽屏：干支竖排贴在日号两侧；窄屏：竖排会跟翻页钮打架，改成日号下方一行小字
+        if !nar {
+            let lh = 14.0;
+            let lx = rect.left() + 20.0;
+            let ly = cy - (lh * 8.0 + 10.0) * 0.5;
+            let ly = vtext(&p, lx, ly, &format!("{}年", y_gz), 11.5, th::muted(), lh);
+            vtext(&p, lx, ly + 10.0, &format!("{}月", m_gz), 11.5, th::muted(), lh);
 
-        let rx = rect.right() - 20.0;
-        let ry = cy - (lh * 7.0 + 10.0) * 0.5;
-        let ry = vtext(&p, rx, ry, &format!("{}日", d_gz), 11.5, th::muted(), lh);
-        vtext(&p, rx, ry + 10.0, luck_txt, 11.5, th::seal(), lh);
+            let rx = rect.right() - 20.0;
+            let ry = cy - (lh * 7.0 + 10.0) * 0.5;
+            let ry = vtext(&p, rx, ry, &format!("{}日", d_gz), 11.5, th::muted(), lh);
+            vtext(&p, rx, ry + 10.0, luck_txt, 11.5, th::seal(), lh);
+        }
 
         for (dir, id) in [(-1i32, "day-prev"), (1i32, "day-next")] {
-            let cx = rect.center().x + if dir < 0 { -150.0 } else { 150.0 };
+            // 窄屏时把翻页圆钮贴到两侧，别压在日号上
+            let off = if nar { rect.width() * 0.5 - 24.0 } else { 150.0 };
+            let cx = rect.center().x + if dir < 0 { -off } else { off };
             let c = pos2(cx, cy);
             let r = 17.0;
             let resp = ui.interact(
@@ -415,6 +461,18 @@ fn day_ui(&mut self, ui: &mut egui::Ui) {
             if resp.clicked() {
                 nav = dir;
             }
+        }
+
+        if nar {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(egui::RichText::new(format!("{}年 {}月", y_gz, m_gz)).size(10.5).color(th::muted()));
+                ui.label(egui::RichText::new("·").size(10.5).color(th::dim()));
+                ui.label(egui::RichText::new(format!("{}日", d_gz)).size(10.5).color(th::muted()));
+                ui.label(egui::RichText::new("·").size(10.5).color(th::dim()));
+                ui.label(egui::RichText::new(luck_txt).size(10.5).color(th::seal()));
+            });
+            ui.add_space(4.0);
         }
 
         // 彭祖百忌
@@ -448,7 +506,8 @@ fn day_ui(&mut self, ui: &mut egui::Ui) {
             .corner_radius(CornerRadius::same(9))
             .inner_margin(egui::Margin::symmetric(12, 7))
             .show(ui, |ui| {
-                let inner = ui.available_width();
+                // 卡片/框自身左右内边距 12+12，减掉才不会顶出卡片
+                let inner = (ui.available_width() - 24.0).max(120.0);
                 ui.set_min_width(inner);
                 for (tag, body, col) in [
                     ("宜", yi.as_str(), th::good()),
@@ -499,6 +558,19 @@ fn day_ui(&mut self, ui: &mut egui::Ui) {
         if !extra_txt.is_empty() {
             h += 4.0 + 16.0;
         }
+        if nar {
+            // 细项一行写不下，窄屏改成自动换行的小字
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(info1).size(11.0).color(th::dim()));
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(info2).size(11.0).color(th::dim()));
+            if !extra_txt.is_empty() {
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(&extra_txt).size(11.5).color(th::warm()));
+            }
+            ui.add_space(6.0);
+            let _ = h;
+        } else {
         let (tr, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         {
             let p = ui.painter();
@@ -517,6 +589,7 @@ fn day_ui(&mut self, ui: &mut egui::Ui) {
                     th::warm(),
                 );
             }
+        }
         }
 
         // 底部横带：周末朱红、周一到周五松绿

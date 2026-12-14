@@ -341,7 +341,8 @@ pub fn hero(ui: &mut egui::Ui) {
 
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
         let p = ui.painter().clone();
-        let s = (rect.width() / 380.0).clamp(0.72, 1.12);
+        // 六位数字 + 两个冒号在 s=1 时正好 359 宽，按可用宽度反算就不会两侧被裁
+        let s = ((rect.width() - 4.0) / 359.0).clamp(0.42, 1.12);
         if std::env::args().any(|a| a == "--segs") {
             draw_time(&p, "0123456789", rect.center(), s, theme::txt());
         } else {

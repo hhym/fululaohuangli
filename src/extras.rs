@@ -40,10 +40,15 @@ pub fn week_items(base: NaiveDate) -> Vec<WeekItem> {
 
 pub fn week_strip(ui: &mut egui::Ui, items: &[WeekItem]) {
     let avail = ui.available_width();
-    let cw = ((avail - 6.0 * 6.0) / 7.0).floor().clamp(56.0, 96.0);
-    let ch = 70.0;
-    let total = cw * 7.0 + 6.0 * 6.0;
+    // 手机竖屏 7 格只有 40 点宽，四行字挤不下：缩格子、只留阳历/农历/干支三行
+    let nar = avail < 470.0;
+    let gap = if nar { 3.0 } else { 6.0 };
+    let cw = ((avail - gap * 6.0) / 7.0).floor().clamp(30.0, 96.0);
+    let ch = if nar { 58.0 } else { 70.0 };
+    let f = (cw / 60.0).clamp(0.72, 1.06);
+    let total = cw * 7.0 + gap * 6.0;
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
         ui.add_space(((avail - total) * 0.5).max(0.0));
         for (i, it) in items.iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(cw, ch), Sense::hover());
@@ -54,32 +59,37 @@ pub fn week_strip(ui: &mut egui::Ui, items: &[WeekItem]) {
                 th::ink(if i == 0 { 22 } else { 10 }),
             );
             let cx = rect.center().x;
+            let (y1, y2, y3) = if nar {
+                (6.0, 24.0, 40.0)
+            } else {
+                (9.0, 31.0, 48.0)
+            };
             p.text(
-                pos2(cx, rect.top() + 9.0),
+                pos2(cx, rect.top() + y1),
                 Align2::CENTER_TOP,
                 if i == 0 {
                     "今天".to_string()
                 } else {
                     format!("{}/{}", it.month, it.day)
                 },
-                FontId::proportional(12.0),
+                FontId::proportional((if nar { 11.0 } else { 12.0 }) * f),
                 if i == 0 { th::accent() } else { th::txt() },
             );
             p.text(
-                pos2(cx, rect.top() + 31.0),
+                pos2(cx, rect.top() + y2),
                 Align2::CENTER_TOP,
                 &it.lunar,
-                FontId::proportional(10.5),
+                FontId::proportional((if nar { 9.5 } else { 10.5 }) * f),
                 th::muted(),
             );
             p.text(
-                pos2(cx, rect.top() + 48.0),
+                pos2(cx, rect.top() + y3),
                 Align2::CENTER_TOP,
                 &it.day_gz,
-                FontId::proportional(11.5),
+                FontId::proportional((if nar { 10.0 } else { 11.5 }) * f),
                 th::accent(),
             );
-            if !it.tag.is_empty() {
+            if !nar && !it.tag.is_empty() {
                 p.text(
                     pos2(cx, rect.top() + 64.0),
                     Align2::CENTER_TOP,
@@ -117,7 +127,8 @@ pub fn month_jieqi(ui: &mut egui::Ui, items: &[String]) {
     if items.is_empty() {
         return;
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(egui::RichText::new("本月节气").size(10.5).color(th::dim()));
         ui.label(
             egui::RichText::new(items.join("　·　"))
