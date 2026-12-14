@@ -6,11 +6,22 @@ description = "福禄老黄历 — 基于 Rust + egui 的万年历 / 甲子 / �
 license = "MIT"
 repository = "https://github.com/hhym/fululaohuangli"
 
+# 桌面走 src/main.rs；安卓由 cargo-apk 的 NativeActivity 调 lib 里的 android_main
+[lib]
+name = "fululaohuangli"
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 chrono = "0.4.46"
-eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38.0", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "android-native-activity",
+] }
 egui = "0.38.0"
 lunar_rust = "1.0.1"
+# 只在安卓入口用到（AndroidApp 句柄），桌面端不参与编译
+winit = { version = "0.30", default-features = false }
 
 # 本地 vendor 的 lunar_rust 打了性能补丁（见 PERFORMANCE.md）。
 # 若仓库里没有 vendor/ 目录，先运行： pwsh -File tools/vendor-patch.ps1
@@ -20,3 +31,16 @@ lunar_rust = { path = "vendor/lunar_rust" }
 [profile.release]
 opt-level = 2
 strip = true
+
+# ---------------- 安卓打包（cargo apk build --release --target aarch64-linux-android） ----------------
+[package.metadata.android]
+package = "com.hhym.laohuangli"
+apk_name = "fululaohuangli"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+
+[package.metadata.android.application]
+label = "福禄老黄历"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34

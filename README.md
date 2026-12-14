@@ -98,6 +98,28 @@ cargo run --release
 
 细节与复现方式见 [PERFORMANCE.md](PERFORMANCE.md)；`fululaohuangli.exe --selfcheck` 可自行计时。
 
+## 安卓版（`android` 分支）
+
+`main` 分支只做桌面；安卓打包在 `android` 分支上维护，同一份 UI 代码跑在 NativeActivity 里。
+
+- 入口拆分：应用本体在 `src/lib.rs`，桌面 `src/main.rs` 调 `run_desktop()`，安卓由 cargo-apk 的 NativeActivity 调 `android_main()`（`#[unsafe(no_mangle)]`）
+- 字体：安卓没有 `msyh.ttc` 之类系统字体，随包编译进 1.2 MB 中文子集字体 `assets/fonts/NotoSansCJKsc-Subset.otf`（按 `src/*.rs` + `assets/chouqian.tsv` 里出现过的 5475 个字裁出来的），桌面端仍优先用系统字体
+- 存档：`android_main` 先把 `HOME` 指到应用私有目录，主题 / 时钟配色的 txt 才会落盘
+- 包名 `com.hhym.laohuangli`，minSdk 26 / targetSdk 34，一次出 **arm64-v8a + armeabi-v7a** 通用包（墨水屏设备 32 位也能装）
+
+```bash
+# 依赖：rustup target add aarch64-linux-android armv7-linux-androideabi
+#      cargo install cargo-apk、Android SDK + NDK 26
+tools/build-apk.sh          # 等价于 cargo apk build --lib --release
+```
+
+产物：`target/release/apk/fululaohuangli.apk`（约 12 MB，已签名）。
+
+两点坑：
+
+1. `--lib` 不能省——包里同时有 `bin`（桌面）和 `cdylib`（安卓），不加 cargo-apk 会在产物选择处 panic；
+2. release 签名要 `CARGO_APK_RELEASE_KEYSTORE` + `CARGO_APK_RELEASE_KEYSTORE_PASSWORD` 两个环境变量（或 `[package.metadata.android.signing.release]`），否则报 `Configure a release keystore`。
+
 ## 说明
 
 黄历数据全部由 `lunar_rust` 本地推算，不含任何网络请求。中文字体优先取系统 `msyh.ttc`（微软雅黑），缺失时依次回退 `msyhbd.ttc` / `simhei.ttf` / `simsun.ttc`。

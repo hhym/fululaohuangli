@@ -633,6 +633,7 @@ dependencies = [
  "eframe",
  "egui",
  "lunar_rust",
+ "winit",
 ]
 
 [[package]]
