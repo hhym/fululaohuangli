@@ -1,20 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod calendar;
+mod clock;
 mod extras;
 mod lunar;
 mod theme;
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use eframe::egui::{
-    self, Color32, FontData, FontDefinitions, FontFamily, RichText, Stroke,
-};
+use eframe::egui::{self, Align2, FontData, FontDefinitions, FontFamily, RichText, Stroke};
 use egui::CornerRadius;
 
 use calendar::CalState;
 use chrono::Datelike;
-use theme::{ACCENT, DIM, MUTED, TXT};
+use theme as th;
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -39,21 +39,31 @@ fn install_fonts(ctx: &egui::Context) {
         }
     }
     ctx.set_fonts(fonts);
+    th::apply(ctx);
+}
 
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = Color32::from_rgb(9, 17, 40);
-    visuals.window_fill = Color32::from_rgb(15, 24, 50);
-    visuals.extreme_bg_color = Color32::from_rgb(9, 15, 34);
-    visuals.widgets.noninteractive.bg_stroke.color = Color32::from_rgba_unmultiplied(255, 255, 255, 30);
-    ctx.set_theme(egui::ThemePreference::Dark);
-    ctx.set_visuals(visuals);
+/// `--theme=mojin` / `--theme mojin`，不传就沿用上次选择（首次为夜航墨蓝）
+fn theme_from_args() -> Option<usize> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if let Some(rest) = a.strip_prefix("--theme=") {
+            return th::by_id(rest.trim());
+        }
+        if a == "--theme" {
+            return args.get(i + 1).and_then(|s| th::by_id(s.trim()));
+        }
+        i += 1;
+    }
+    None
 }
 
 struct AlmanacApp {
     st: CalState,
-    /// 七日条缓存：（基准日, 数据）
+    /// 七日条缓存：(基准日, 数据)
     week: Option<(chrono::NaiveDate, Vec<extras::WeekItem>)>,
-    /// 当月节气缓存：（年, 月, 数据）
+    /// 当月节气缓存：(年, 月, 数据)
     jq: Option<(i32, u32, Vec<String>)>,
 }
 
@@ -63,6 +73,9 @@ static WARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 impl AlmanacApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        if let Some(i) = theme_from_args().or_else(th::load_saved) {
+            th::set(i);
+        }
         install_fonts(&cc.egui_ctx);
         let view = std::env::args()
             .skip(1)
@@ -88,11 +101,39 @@ impl AlmanacApp {
             jq: None,
         }
     }
+
+    /// 右下角主题切换：点一下即换，选择记到 %APPDATA%\fululaohuangli\theme.txt
+    fn theme_pills(&self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::unique("theme-pills"))
+            .anchor(Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -8.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    if ctx.content_rect().width() >= 620.0 {
+                        ui.label(RichText::new("主题").size(10.0).color(th::dim()));
+                    }
+                    for (i, t) in th::ALL.iter().enumerate() {
+                        let on = i == th::index();
+                        let mut text = RichText::new(t.name).size(10.0);
+                        if on {
+                            text = text.color(t.accent).strong();
+                        } else {
+                            text = text.color(th::dim());
+                        }
+                        if ui.selectable_label(on, text).clicked() && !on {
+                            th::set(i);
+                            th::apply(ui.ctx());
+                            th::save();
+                        }
+                    }
+                });
+            });
+    }
 }
 
 impl eframe::App for AlmanacApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let c = theme::BG_TOP;
+        let c = th::cur().bg_top;
         [
             c.r() as f32 / 255.0,
             c.g() as f32 / 255.0,
@@ -103,80 +144,96 @@ impl eframe::App for AlmanacApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let rect = ui.max_rect();
-        theme::background(ui.painter(), rect);
+        th::background(ui.painter(), rect);
 
         if !WARMED.load(std::sync::atomic::Ordering::SeqCst) {
             ui.add_space(rect.height() * 0.42);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(TXT));
+                ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(8.0);
-                ui.label(RichText::new("正在整理黄历数据…").size(12.0).color(MUTED));
+                ui.label(RichText::new("正在整理黄历数据…").size(12.0).color(th::muted()));
             });
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+            self.theme_pills(ui.ctx());
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
             return;
         }
 
-        let pad = (rect.height() * 0.03).clamp(10.0, 26.0);
-        ui.add_space(pad);
-        // 视图内容高度差别很大，按估算给一点上下留白，避免日历视图下半屏空着
-        let est = match self.st.view_of() {
-            calendar::View::Day => 250.0,
-            calendar::View::Month => 470.0,
-            calendar::View::Year => 430.0,
-        };
-        let spare = (rect.height() - pad * 2.0 - 96.0 - est).max(0.0);
-        ui.add_space((spare * 0.32).min(72.0));
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(760.0);
-            ui.label(RichText::new("福禄老黄历").size(26.0).strong().color(TXT));
-            ui.add_space(2.0);
-            ui.label(RichText::new("万年历 · 六十甲子 · 宜忌冲煞").size(11.5).color(DIM));
-            ui.add_space(pad * 0.7);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+            let pad = (rect.height() * 0.03).clamp(10.0, 26.0);
+            ui.add_space(pad * 0.6);
+            // 视图内容高度差别很大，按估算给一点上下留白，避免日历视图下半屏空着
+            let est = match self.st.view_of() {
+                calendar::View::Day => 566.0,
+                calendar::View::Month => 560.0,
+                calendar::View::Year => 520.0,
+            };
+            let spare = (rect.height() - pad * 2.0 - 96.0 - est).max(0.0);
+            ui.add_space((spare * 0.28).min(40.0));
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(760.0);
+                ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
+                ui.add_space(2.0);
+                ui.label(RichText::new("万年历 · 六十甲子 · 宜忌冲煞").size(11.5).color(th::dim()));
+                ui.add_space(6.0);
 
-            let frame = egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-                .stroke(Stroke::new(1.0, theme::card_stroke()))
-                .corner_radius(CornerRadius::same(16))
-                .inner_margin(egui::Margin::symmetric(18, 16));
-            frame.show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    let w = ui.available_width().min(620.0);
-                    ui.set_min_width(w);
-                    ui.set_max_width(w);
-                    self.st.ui(ui);
+                // 时间显示：本地时钟 + 时辰干支
+                clock::hero(ui);
+
+                ui.add_space(pad * 0.5);
+
+                let frame = egui::Frame::new()
+                    .fill(th::ink(10))
+                    .stroke(Stroke::new(1.0, th::card_stroke()))
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(egui::Margin::symmetric(18, 16));
+                frame.show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let w = ui.available_width().min(620.0);
+                        ui.set_min_width(w);
+                        ui.set_max_width(w);
+                        self.st.ui(ui);
+                    });
                 });
+
+                // 日历视图内容短，用未来七日 + 当月节气把下半屏填起来
+                if matches!(self.st.view_of(), calendar::View::Day) {
+                    ui.add_space(8.0);
+                    let today = chrono::Local::now().date_naive();
+                    if self.week.as_ref().map(|(d, _)| *d) != Some(today) {
+                        self.week = Some((today, extras::week_items(today)));
+                    }
+                    if self.jq.as_ref().map(|(y, m, _)| (*y, *m)) != Some((today.year(), today.month())) {
+                        self.jq = Some((today.year(), today.month(), extras::month_jieqi_items(today.year(), today.month())));
+                    }
+                    let week = &self.week.as_ref().unwrap().1;
+                    let jq = &self.jq.as_ref().unwrap().2;
+                    ui.vertical_centered(|ui| {
+                        ui.set_max_width(656.0);
+                        extras::week_strip(ui, week);
+                        ui.add_space(6.0);
+                        extras::month_jieqi(ui, jq);
+                    });
+                }
+            });
             });
 
-            // 日历视图内容短，用未来七日 + 当月节气把下半屏填起来
-            if matches!(self.st.view_of(), calendar::View::Day) {
-                ui.add_space(12.0);
-                let today = chrono::Local::now().date_naive();
-                if self.week.as_ref().map(|(d, _)| *d) != Some(today) {
-                    self.week = Some((today, extras::week_items(today)));
-                }
-                if self.jq.as_ref().map(|(y, m, _)| (*y, *m)) != Some((today.year(), today.month())) {
-                    self.jq = Some((today.year(), today.month(), extras::month_jieqi_items(today.year(), today.month())));
-                }
-                let week = &self.week.as_ref().unwrap().1;
-                let jq = &self.jq.as_ref().unwrap().2;
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(656.0);
-                    extras::week_strip(ui, week);
-                    ui.add_space(8.0);
-                    extras::month_jieqi(ui, jq);
-                });
-            }
-        });
+        // 底部：左侧时钟摘要，右下角换主题（窄窗口下省掉摘要，避免和主题条打架）
+        if rect.width() >= 640.0 {
+            ui.painter().text(
+                egui::pos2(rect.left() + 14.0, rect.bottom() - 10.0),
+                Align2::LEFT_BOTTOM,
+                clock::footnote(),
+                egui::FontId::proportional(10.0),
+                th::dim(),
+            );
+        }
+        self.theme_pills(ui.ctx());
 
-        // 底部脚注
-        ui.painter().text(
-            egui::pos2(rect.center().x, rect.bottom() - 8.0),
-            egui::Align2::CENTER_BOTTOM,
-            "干支 · 节气 · 建除 · 星宿 · 彭祖百忌",
-            egui::FontId::proportional(10.0),
-            DIM,
-        );
-        let _ = (ACCENT, MUTED);
+
+        // 秒数要走字，250 ms 一帧足够，也不至于空转
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
     }
 }
 
@@ -209,6 +266,12 @@ fn selfcheck() {
     }
     out.push_str(&format!("当月节气（31 天）     {:>8.2} ms\n", t.elapsed().as_secs_f64() * 1000.0 / n as f64));
 
+    let t = Instant::now();
+    for _ in 0..n {
+        let _ = clock::now();
+    }
+    out.push_str(&format!("时钟取数              {:>8.2} ms\n", t.elapsed().as_secs_f64() * 1000.0 / n as f64));
+
     // 抽取若干日期做数据核对
     for (y, m, d) in [(2026, 12, 13), (2026, 1, 5), (2027, 6, 20), (1990, 3, 8)] {
         if let Some(day) = chrono::NaiveDate::from_ymd_opt(y, m, d) {
@@ -234,8 +297,8 @@ fn main() -> eframe::Result<()> {
     }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 680.0])
-            .with_min_inner_size([520.0, 560.0])
+            .with_inner_size([760.0, 930.0])
+            .with_min_inner_size([560.0, 640.0])
             .with_title("福禄老黄历"),
         ..Default::default()
     };

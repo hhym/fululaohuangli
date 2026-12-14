@@ -1,0 +1,204 @@
+fn day_ui(&mut self, ui: &mut egui::Ui) {
+        let d = self.day;
+        let sol = solar::from_ymd(d.year() as i64, d.month() as i64, d.day() as i64);
+        let lu = sol.get_lunar();
+        const WK: [&str; 7] = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"];
+
+        let y_gz = lu.get_year_in_gan_zhi();
+        let m_gz = lu.get_month_in_gan_zhi();
+        let d_gz = lu.get_day_in_gan_zhi();
+        let luck = lu.get_day_tian_shen_luck();
+        let luck_txt = if luck == "吉" { "黄道吉日" } else { "黑道凶日" };
+        let chong = lu.get_day_chong_sheng_xiao();
+        let mut nav = 0i32;
+
+        // 顶部日期胶囊：点一下回今天
+        ui.vertical_centered(|ui| {
+            let text = egui::RichText::new(format!("{}年{}月{}日 ▾", d.year(), d.month(), d.day()))
+                .size(12.5)
+                .color(th::txt());
+            let btn = egui::Button::new(text)
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0, th::ink(48)))
+                .corner_radius(CornerRadius::same(9))
+                .min_size(vec2(190.0, 28.0));
+            if ui.add(btn).on_hover_text("回到今天").clicked() {
+                let today = Local::now().date_naive();
+                self.goto(today);
+            }
+        });
+
+        ui.add_space(2.0);
+
+        // 超大日号 + 两侧竖排干支 + 左右翻页
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 136.0), Sense::hover());
+        let p = ui.painter().clone();
+        let cy = rect.center().y;
+        p.text(
+            pos2(rect.center().x, cy - 4.0),
+            Align2::CENTER_CENTER,
+            d.day().to_string(),
+            FontId::proportional(104.0),
+            th::seal(),
+        );
+
+        let lh = 15.0;
+        let lx = rect.left() + 20.0;
+        let ly = cy - (lh * 8.0 + 10.0) * 0.5;
+        let ly = vtext(&p, lx, ly, &format!("{}年", y_gz), 12.0, th::muted(), lh);
+        vtext(&p, lx, ly + 10.0, &format!("{}月", m_gz), 12.0, th::muted(), lh);
+
+        let rx = rect.right() - 20.0;
+        let ry = cy - (lh * 7.0 + 10.0) * 0.5;
+        let ry = vtext(&p, rx, ry, &format!("{}日", d_gz), 12.0, th::muted(), lh);
+        vtext(&p, rx, ry + 10.0, luck_txt, 12.0, th::seal(), lh);
+
+        for (dir, id) in [(-1i32, "day-prev"), (1i32, "day-next")] {
+            let cx = if dir < 0 { rect.left() + 66.0 } else { rect.right() - 66.0 };
+            let c = pos2(cx, cy);
+            let r = 17.0;
+            let resp = ui.interact(
+                Rect::from_center_size(c, vec2(r * 2.0, r * 2.0)),
+                ui.id().with(id),
+                Sense::click(),
+            );
+            p.circle_filled(c, r, if resp.hovered() { th::ink(34) } else { th::ink(14) });
+            p.circle_stroke(c, r, Stroke::new(1.0, th::ink(52)));
+            let s = -dir as f32;
+            p.add(egui::Shape::line(
+                vec![
+                    pos2(c.x + 4.0 * s, c.y - 6.0),
+                    pos2(c.x - 3.0 * s, c.y),
+                    pos2(c.x + 4.0 * s, c.y + 6.0),
+                ],
+                Stroke::new(1.9, th::txt()),
+            ));
+            if resp.clicked() {
+                nav = dir;
+            }
+        }
+
+        // 彭祖百忌
+        ui.add_space(2.0);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new("彭祖百忌").size(10.5).color(th::dim()));
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(format!("{}　{}", lu.get_peng_zu_gan(), lu.get_peng_zu_zhi()))
+                    .size(12.5)
+                    .color(th::muted()),
+            );
+        });
+
+        // 红色横带：农历 / 生肖徽标 / 星期
+        ui.add_space(10.0);
+        let (br, _) = ui.allocate_exact_size(vec2(ui.available_width(), 76.0), Sense::hover());
+        let p = ui.painter().clone();
+        p.rect_filled(br, CornerRadius::same(10), th::seal());
+        p.text(
+            pos2(br.left() + 16.0, br.top() + 12.0),
+            Align2::LEFT_TOP,
+            format!("农历{}年{}", cn_year(lu.get_year()), cn_month(lu.get_month())),
+            FontId::proportional(10.5),
+            th::cream_alpha(205),
+        );
+        p.text(
+            pos2(br.left() + 16.0, br.bottom() - 32.0),
+            Align2::LEFT_TOP,
+            format!("{}日", lu.get_day_in_chinese()),
+            FontId::proportional(20.0),
+            th::cream(),
+        );
+        p.text(
+            pos2(br.right() - 16.0, br.center().y),
+            Align2::RIGHT_CENTER,
+            WK[d.weekday().num_days_from_monday() as usize],
+            FontId::proportional(17.0),
+            th::cream(),
+        );
+        let bc = pos2(br.center().x, br.center().y);
+        p.circle_filled(bc, 30.0, th::cream());
+        p.text(
+            pos2(bc.x, bc.y - 4.0),
+            Align2::CENTER_CENTER,
+            chong.clone(),
+            FontId::proportional(21.0),
+            th::seal(),
+        );
+        p.text(
+            pos2(bc.x, bc.y + 15.0),
+            Align2::CENTER_CENTER,
+            format!("冲{}", chong),
+            FontId::proportional(9.0),
+            th::seal(),
+        );
+
+        // 宜 / 忌
+        let yi = lu.get_day_yi(None).join(" ");
+        let ji = lu.get_day_ji(None).join(" ");
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(egui::RichText::new("宜").size(14.0).color(th::good()));
+            ui.label(
+                egui::RichText::new(if yi.is_empty() { "无" } else { &yi })
+                    .size(13.0)
+                    .color(th::txt()),
+            );
+        });
+        ui.add_space(3.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(egui::RichText::new("忌").size(14.0).color(th::bad()));
+            ui.label(
+                egui::RichText::new(if ji.is_empty() { "无" } else { &ji })
+                    .size(13.0)
+                    .color(th::txt()),
+            );
+        });
+
+        // 细项
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "纳音 {}　值神 {}（{}）　建除 {}　星宿 {}",
+                lu.get_day_na_yin(),
+                lu.get_day_tian_shen(),
+                luck,
+                lu.get_zhi_xing(),
+                lu.get_xiu()
+            ))
+            .size(11.0)
+            .color(th::dim()),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "冲{}煞{}　财神{}　喜神{}　福神{}",
+                lu.get_day_chong_desc(),
+                lu.get_day_sha(),
+                lu.get_day_position_cai_desc(),
+                lu.get_day_position_xi_desc(),
+                lu.get_day_position_fu_desc(None)
+            ))
+            .size(11.0)
+            .color(th::dim()),
+        );
+
+        let jq = lu.get_jie_qi();
+        let fes = lu.get_festivals().join("、");
+        let mut extra = Vec::new();
+        if !jq.is_empty() {
+            extra.push(format!("节气 {}", jq));
+        }
+        if !fes.is_empty() {
+            extra.push(fes);
+        }
+        if !extra.is_empty() {
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(extra.join("　")).size(11.5).color(th::warm()));
+        }
+
+        if nav != 0 {
+            self.step(nav);
+        }
+    }

@@ -1,6 +1,6 @@
 [package]
 name = "fululaohuangli"
-version = "0.1.0"
+version = "0.5.1"
 edition = "2024"
 description = "福禄老黄历 — 基于 Rust + egui 的万年历 / 甲子 / 老黄历桌面应用"
 license = "MIT"
@@ -11,6 +11,11 @@ chrono = "0.4.46"
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.38.0"
 lunar_rust = "1.0.1"
+
+# 本地 vendor 的 lunar_rust 打了性能补丁（见 PERFORMANCE.md）。
+# 若仓库里没有 vendor/ 目录，先运行： pwsh -File tools/vendor-patch.ps1
+[patch.crates-io]
+lunar_rust = { path = "vendor/lunar_rust" }
 
 [profile.release]
 opt-level = 2
