@@ -252,6 +252,37 @@ impl eframe::App for AlmanacApp {
                             ui.set_max_width(total);
                             self.st.body_ui(ui);
                         });
+
+                        // 未来七日条 + 当月节气（只在日历模式出现，签筒模式让位给签文）
+                        ui.add_space(10.0);
+                        let today = chrono::Local::now().date_naive();
+                        if self.week.as_ref().map(|(d, _)| *d) != Some(today) {
+                            self.week = Some((today, extras::week_items(today)));
+                        }
+                        if self
+                            .jq
+                            .as_ref()
+                            .map(|(y, m, _)| (*y, *m))
+                            != Some((today.year(), today.month()))
+                        {
+                            self.jq = Some((
+                                today.year(),
+                                today.month(),
+                                extras::month_jieqi_items(today.year(), today.month()),
+                            ));
+                        }
+                        let week = self.week.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
+                        let jq = self.jq.as_ref().map(|(_, _, j)| j.clone()).unwrap_or_default();
+                        ui.vertical_centered(|ui| {
+                            ui.set_max_width(total.min(656.0));
+                            extras::week_strip(ui, &week);
+                            ui.add_space(6.0);
+                            extras::month_jieqi(ui, &jq);
+                        });
+
+                        // 卡片底部对齐到窗口底（不留一条空背景）
+                        let rest = (rect.bottom() - ui.cursor().top() - 56.0).max(0.0);
+                        ui.add_space(rest);
                     }
                 });
             });
