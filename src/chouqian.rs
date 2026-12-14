@@ -1,4 +1,4 @@
-//! 抽签：六十二栏灵签
+//! 抽签：六十一栏 · 6183 支灵签
 //!
 //! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支）。
 //! 抽签只用系统时间做种子，不联网、不上报。
@@ -225,7 +225,7 @@ impl QianState {
             .selected_text(
                 RichText::new(&d[self.cat].name).size(11.0).color(th::txt()),
             )
-            .width(118.0)
+            .width(96.0)
             .show_ui(ui, |ui| {
                 for (i, b) in d.iter().enumerate() {
                     if ui
@@ -243,7 +243,7 @@ impl QianState {
         )
         .fill(th::accent())
         .corner_radius(CornerRadius::same(8));
-        if ui.add_sized([64.0, 24.0], btn).clicked() {
+        if ui.add_sized([56.0, 24.0], btn).clicked() {
             self.open = true; // 抽签即进纯抽签模式
             self.draw(ui.ctx());
         }

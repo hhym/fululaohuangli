@@ -197,7 +197,7 @@ impl eframe::App for AlmanacApp {
                 ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十二栏灵签")
+                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十一栏灵签")
                         .size(11.5)
                         .color(th::dim()),
                 );
@@ -211,7 +211,9 @@ impl eframe::App for AlmanacApp {
                 // 两种模式：
                 //  · 日历模式（签筒收起）—— 顶栏左边是年历/月历/日历，右边一排签筒控件
                 //  · 抽签模式（签筒展开）—— 日历主体整体收掉，签筒独占整张卡
-                let total = ui.available_width().min(1120.0);
+                // 与上方时间条同宽（时钟卡 min(avail, 640)），上下一条竖列对齐；
+                // 卡片自身左右内边距 18 + 1px 描边，所以内容宽要减掉
+                let total = ui.available_width().min(640.0 - 38.0);
                 card().show(ui, |ui| {
                     ui.set_width(total);
                     if self.qian.open {
@@ -241,6 +243,7 @@ impl eframe::App for AlmanacApp {
                             self.qian.body(ui, qh, true);
                         });
                     } else {
+                        ui.spacing_mut().item_spacing.x = 5.0;
                         self.st.header_ui(ui, |ui| {
                             self.qian.top_bar(ui);
                         });
@@ -274,15 +277,12 @@ impl eframe::App for AlmanacApp {
                         let week = self.week.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
                         let jq = self.jq.as_ref().map(|(_, _, j)| j.clone()).unwrap_or_default();
                         ui.vertical_centered(|ui| {
-                            ui.set_max_width(total.min(656.0));
+                            ui.set_max_width(total);
                             extras::week_strip(ui, &week);
                             ui.add_space(6.0);
                             extras::month_jieqi(ui, &jq);
                         });
 
-                        // 卡片底部对齐到窗口底（不留一条空背景）
-                        let rest = (rect.bottom() - ui.cursor().top() - 56.0).max(0.0);
-                        ui.add_space(rest);
                     }
                 });
             });
