@@ -222,40 +222,45 @@ impl eframe::App for AlmanacApp {
                     }
                 }
 
-                // 年历 / 月历 / 日历 都在左，签筒固定并排在右，不另起一块
-                ui.horizontal_top(|ui| {
-                    let lw = (ui.available_width() - 432.0).clamp(524.0, 660.0);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(lw + 36.0);
-                        card().show(ui, |ui| {
+                // 签筒并进日历卡：栏目下拉 + 抽签 塞在顶栏「今天」左边，签文在一旁分栏显示
+                let total = ui.available_width().min(1072.0);
+                let qw = 404.0_f32;
+                let lw = (total - qw - 34.0).max(500.0);
+                card().show(ui, |ui| {
+                    ui.set_width(total);
+                    self.st.header_ui(ui, |ui| {
+                        self.qian.top_bar(ui);
+                    });
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
                             ui.set_width(lw);
                             ui.vertical_centered(|ui| {
                                 ui.set_max_width(lw);
-                                self.st.ui(ui);
+                                self.st.body_ui(ui);
                             });
+                            if show_extras {
+                                ui.add_space(10.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.set_max_width(lw);
+                                    if let Some((_, week)) = &self.week {
+                                        extras::week_strip(ui, week);
+                                    }
+                                    ui.add_space(6.0);
+                                    if let Some((_, _, jq)) = &self.jq {
+                                        extras::month_jieqi(ui, jq);
+                                    }
+                                });
+                            }
                         });
-                        if show_extras {
-                            ui.add_space(8.0);
-                            ui.vertical_centered(|ui| {
-                                ui.set_max_width(lw + 36.0);
-                                if let Some((_, week)) = &self.week {
-                                    extras::week_strip(ui, week);
-                                }
-                                ui.add_space(6.0);
-                                if let Some((_, _, jq)) = &self.jq {
-                                    extras::month_jieqi(ui, jq);
-                                }
-                            });
-                        }
-                    });
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(420.0);
-                        // 签文区高度跟着窗口走：底部留出主题条，正文超出就滚动翻页
-                        let top = ui.cursor().top();
-                        let qh = (rect.bottom() - top - 250.0).clamp(220.0, 560.0);
-                        card().show(ui, |ui| {
-                            self.qian.ui(ui, qh);
+                        ui.vertical(|ui| {
+                            ui.set_max_width(qw);
+                            let top = ui.cursor().top();
+                            let qh = (rect.bottom() - top - 240.0).clamp(180.0, 560.0);
+                            self.qian.body(ui, qh);
                         });
                     });
                 });

@@ -185,31 +185,52 @@ impl QianState {
         }
     }
 
-    /// `body_h` 为签文区固定高度，超出后走右侧滚动条翻页
-    pub fn ui(&mut self, ui: &mut egui::Ui, body_h: f32) {
+    /// 顶栏用的一行：栏目下拉 + 抽签，占位很窄，塞在「今天」左边
+    pub fn top_bar(&mut self, ui: &mut egui::Ui) {
         let d = data();
         if d.is_empty() {
             ui.label(RichText::new("签谱未载入").color(th::bad()));
             return;
         }
         self.cat = self.cat.min(d.len() - 1);
-        // 卡内固定宽度，避免按钮/下拉把卡片撑出窗口
-        let cw = ui.available_width().min(384.0).max(220.0);
-        ui.set_width(cw);
-        ui.set_max_width(cw);
+        egui::ComboBox::from_id_salt("qian-cat-top")
+            .selected_text(
+                RichText::new(format!("签筒 · {}", d[self.cat].name))
+                    .size(11.0)
+                    .color(th::txt()),
+            )
+            .width(132.0)
+            .show_ui(ui, |ui| {
+                for (i, b) in d.iter().enumerate() {
+                    if ui
+                        .selectable_label(i == self.cat, format!("{}（{} 支）", b.name, b.slips.len()))
+                        .clicked()
+                    {
+                        self.cat = i;
+                    }
+                }
+            });
+        let btn = egui::Button::new(
+            RichText::new(if self.cur.is_some() { "再抽一签" } else { "抽签" })
+                .size(11.5)
+                .color(th::cream()),
+        )
+        .fill(th::accent())
+        .corner_radius(CornerRadius::same(8));
+        if ui.add_sized([64.0, 24.0], btn).clicked() {
+            self.draw(ui.ctx());
+        }
+    }
+
+    /// 卡内签文区：常用栏快捷条 + 可滚动的签文
+    pub fn body(&mut self, ui: &mut egui::Ui, body_h: f32) {
+        let d = data();
+        if d.is_empty() {
+            return;
+        }
+        self.cat = self.cat.min(d.len() - 1);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("签筒").size(13.0).strong().color(th::txt()));
-            ui.label(
-                RichText::new(format!("{} 栏 · {} 支", d.len(), stats().1))
-                    .size(10.0)
-                    .color(th::dim()),
-            );
-        });
-        ui.add_space(6.0);
-
-        // 常用六栏做成一排小签条，其余走下拉
         let quick = [
             "圣母灵签",
             "观音灵签",
@@ -220,7 +241,13 @@ impl QianState {
             "月老灵签",
         ];
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            ui.label(
+                RichText::new(format!("{} 栏 · {} 支", d.len(), stats().1))
+                    .size(10.0)
+                    .color(th::dim()),
+            );
+            ui.add_space(4.0);
             for q in quick {
                 if let Some(i) = d.iter().position(|b| b.name == q) {
                     let on = i == self.cat;
@@ -233,60 +260,25 @@ impl QianState {
             }
         });
         ui.add_space(4.0);
-        egui::ComboBox::from_id_salt("qian-cat")
-            .selected_text(RichText::new(&d[self.cat].name).size(11.5).color(th::txt()))
-            .width(cw - 8.0)
-            .show_ui(ui, |ui| {
-                for (i, b) in d.iter().enumerate() {
-                    if ui
-                        .selectable_label(i == self.cat, format!("{}（{} 支）", b.name, b.slips.len()))
-                        .clicked()
-                    {
-                        self.cat = i;
-                    }
-                }
-            });
-
-        ui.add_space(8.0);
-        let btn = egui::Button::new(
-            RichText::new(if self.cur.is_some() { "再抽一签" } else { "诚心求签" })
-                .size(13.0)
-                .strong()
-                .color(th::cream()),
-        )
-        .fill(th::accent())
-        .corner_radius(CornerRadius::same(10));
-        if ui.add_sized([cw, 34.0], btn).clicked() {
-            self.draw(ui.ctx());
-        }
-
-        ui.add_space(10.0);
         ui.separator();
-        ui.add_space(8.0);
+        ui.add_space(6.0);
 
         let cur = self.cur.clone();
-        // 签文区固定高度：长签在这里滚动翻页，卡片不再越拉越长
         ScrollArea::vertical()
             .id_salt("qian-body")
             .max_height(body_h)
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
-                ui.set_width(ui.available_width() - 6.0);
+                ui.set_width(ui.available_width() - 10.0);
                 match &cur {
                     None => {
                         ui.add_space(8.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                RichText::new("心中默念所问之事")
+                                RichText::new("心中默念所问之事，点右上「抽签」摇一签")
                                     .size(12.0)
                                     .color(th::muted()),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new("按上方按钮摇签，得一签")
-                                    .size(11.0)
-                                    .color(th::dim()),
                             );
                         });
                         ui.add_space(8.0);

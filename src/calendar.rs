@@ -151,6 +151,14 @@ impl CalState {
     /* ---------- 界面 ---------- */
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.header_ui(ui, |_| {});
+        self.sep(ui);
+        self.body_ui(ui);
+    }
+
+    /// 顶栏：左「年历 / 月历 / 日历」，右「签到环 · 今天 · ‹ ›」
+    /// `right` 会在「今天」左边再排一截控件（签筒开关用）
+    pub fn header_ui(&mut self, ui: &mut egui::Ui, mut right: impl FnMut(&mut egui::Ui)) {
         ui.horizontal(|ui| {
             for (v, name) in [(View::Year, "年历"), (View::Month, "月历"), (View::Day, "日历")] {
                 if ui.selectable_label(self.view == v, name).clicked() {
@@ -167,11 +175,19 @@ impl CalState {
                 if ui.button("今天").clicked() {
                     self.open_today_keep_view();
                 }
+                right(ui);
             });
         });
+    }
+
+    fn sep(&self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(6.0);
+    }
+
+    /// 视图主体（顶栏之下）
+    pub fn body_ui(&mut self, ui: &mut egui::Ui) {
         match self.view {
             View::Year => self.year_ui(ui),
             View::Month => self.month_ui(ui),
