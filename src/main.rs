@@ -3,6 +3,7 @@
 mod calendar;
 mod chouqian;
 mod clock;
+#[allow(dead_code)]
 mod extras;
 mod lunar;
 mod theme;
@@ -206,30 +207,10 @@ impl eframe::App for AlmanacApp {
 
                 ui.add_space(pad * 0.5);
 
-                // 未来七日 + 当月节气：只在日历视图画，宽窗时归到左列
-                let show_extras = matches!(self.st.view_of(), calendar::View::Day);
-                if show_extras {
-                    let today = chrono::Local::now().date_naive();
-                    if self.week.as_ref().map(|(d, _)| *d) != Some(today) {
-                        self.week = Some((today, extras::week_items(today)));
-                    }
-                    if self.jq.as_ref().map(|(y, m, _)| (*y, *m)) != Some((today.year(), today.month())) {
-                        self.jq = Some((
-                            today.year(),
-                            today.month(),
-                            extras::month_jieqi_items(today.year(), today.month()),
-                        ));
-                    }
-                }
-
-                // 签筒并进日历卡：栏目下拉 + 抽签 塞在顶栏「今天」左边，签文在一旁分栏显示
-                let total = ui.available_width().min(1072.0);
-                let qw = 404.0_f32;
-                let lw = if self.qian.open {
-                    (total - qw - 34.0).max(500.0)
-                } else {
-                    total
-                };
+                // 签筒并进日历卡：栏目下拉 + 抽签 塞在顶栏「今天」左边
+                // 签筒展开时，日历占固定宽，签文区把剩下的宽度和高度全铺满
+                let total = ui.available_width().min(1120.0);
+                let lw = if self.qian.open { 600.0_f32 } else { total };
                 card().show(ui, |ui| {
                     ui.set_width(total);
                     self.st.header_ui(ui, |ui| {
@@ -246,25 +227,15 @@ impl eframe::App for AlmanacApp {
                                 ui.set_max_width(lw);
                                 self.st.body_ui(ui);
                             });
-                            if show_extras {
-                                ui.add_space(10.0);
-                                ui.vertical_centered(|ui| {
-                                    ui.set_max_width(lw);
-                                    if let Some((_, week)) = &self.week {
-                                        extras::week_strip(ui, week);
-                                    }
-                                    ui.add_space(6.0);
-                                    if let Some((_, _, jq)) = &self.jq {
-                                        extras::month_jieqi(ui, jq);
-                                    }
-                                });
-                            }
                         });
                         if self.qian.open {
+                            ui.add_space(16.0);
                             ui.vertical(|ui| {
+                                let qw = ui.available_width().max(360.0);
                                 ui.set_max_width(qw);
                                 let top = ui.cursor().top();
-                                let qh = (rect.bottom() - top - 240.0).clamp(180.0, 560.0);
+                                // 高度一直铺到卡片底部（底部留主题条位置）
+                                let qh = (rect.bottom() - top - 54.0).clamp(240.0, 720.0);
                                 self.qian.body(ui, qh);
                             });
                         }
