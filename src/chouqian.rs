@@ -1,4 +1,4 @@
-//! 抽签：六十一栏灵签
+//! 抽签：六十二栏灵签
 //!
 //! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支）。
 //! 抽签只用系统时间做种子，不联网、不上报。
@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{Align, CornerRadius, Layout, RichText, Stroke, vec2};
+use egui::{Align, CornerRadius, Layout, RichText, ScrollArea, Stroke, vec2};
 
 use crate::theme as th;
 
@@ -185,7 +185,8 @@ impl QianState {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    /// `body_h` 为签文区固定高度，超出后走右侧滚动条翻页
+    pub fn ui(&mut self, ui: &mut egui::Ui, body_h: f32) {
         let d = data();
         if d.is_empty() {
             ui.label(RichText::new("签谱未载入").color(th::bad()));
@@ -209,7 +210,15 @@ impl QianState {
         ui.add_space(6.0);
 
         // 常用六栏做成一排小签条，其余走下拉
-        let quick = ["观音灵签", "关帝灵签", "天后灵签", "财神灵签", "黄大仙灵签", "月老灵签"];
+        let quick = [
+            "圣母灵签",
+            "观音灵签",
+            "关帝灵签",
+            "天后灵签",
+            "财神灵签",
+            "黄大仙灵签",
+            "月老灵签",
+        ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for q in quick {
@@ -256,26 +265,35 @@ impl QianState {
         ui.add_space(8.0);
 
         let cur = self.cur.clone();
-        match &cur {
-            None => {
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("心中默念所问之事")
-                            .size(12.0)
-                            .color(th::muted()),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("按上方按钮摇签，得一签")
-                            .size(11.0)
-                            .color(th::dim()),
-                    );
-                });
-                ui.add_space(8.0);
-            }
-            Some(s) => self.slip_ui(ui, s),
-        }
+        // 签文区固定高度：长签在这里滚动翻页，卡片不再越拉越长
+        ScrollArea::vertical()
+            .id_salt("qian-body")
+            .max_height(body_h)
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 6.0);
+                match &cur {
+                    None => {
+                        ui.add_space(8.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("心中默念所问之事")
+                                    .size(12.0)
+                                    .color(th::muted()),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("按上方按钮摇签，得一签")
+                                    .size(11.0)
+                                    .color(th::dim()),
+                            );
+                        });
+                        ui.add_space(8.0);
+                    }
+                    Some(s) => self.slip_ui(ui, s),
+                }
+            });
     }
 
     fn slip_ui(&mut self, ui: &mut egui::Ui, s: &Slip) {

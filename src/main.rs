@@ -195,7 +195,7 @@ impl eframe::App for AlmanacApp {
                 ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十一栏灵签")
+                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十二栏灵签")
                         .size(11.5)
                         .color(th::dim()),
                 );
@@ -251,8 +251,11 @@ impl eframe::App for AlmanacApp {
                     ui.add_space(16.0);
                     ui.vertical(|ui| {
                         ui.set_max_width(420.0);
+                        // 签文区高度跟着窗口走：底部留出主题条，正文超出就滚动翻页
+                        let top = ui.cursor().top();
+                        let qh = (rect.bottom() - top - 250.0).clamp(220.0, 560.0);
                         card().show(ui, |ui| {
-                            self.qian.ui(ui);
+                            self.qian.ui(ui, qh);
                         });
                     });
                 });
