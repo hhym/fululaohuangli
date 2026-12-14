@@ -104,6 +104,7 @@ impl AlmanacApp {
             if let Some(i) = chouqian::index_of(&name) {
                 qian.cat = i;
             }
+            qian.open = true; // 带了签就先进抽签模式
             qian.draw(&cc.egui_ctx);
         }
 
@@ -207,39 +208,51 @@ impl eframe::App for AlmanacApp {
 
                 ui.add_space(pad * 0.5);
 
-                // 签筒并进日历卡：栏目下拉 + 抽签 塞在顶栏「今天」左边
-                // 签筒展开时，日历占固定宽，签文区把剩下的宽度和高度全铺满
+                // 两种模式：
+                //  · 日历模式（签筒收起）—— 顶栏左边是年历/月历/日历，右边一排签筒控件
+                //  · 抽签模式（签筒展开）—— 日历主体整体收掉，签筒独占整张卡
                 let total = ui.available_width().min(1120.0);
-                let lw = if self.qian.open { 600.0_f32 } else { total };
                 card().show(ui, |ui| {
                     ui.set_width(total);
-                    self.st.header_ui(ui, |ui| {
-                        self.qian.top_bar(ui);
-                    });
-                    ui.add_space(4.0);
-                    ui.separator();
-                    ui.add_space(6.0);
-
-                    ui.horizontal_top(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(lw);
-                            ui.vertical_centered(|ui| {
-                                ui.set_max_width(lw);
-                                self.st.body_ui(ui);
-                            });
+                    if self.qian.open {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("签筒")
+                                    .size(14.0)
+                                    .strong()
+                                    .color(th::txt()),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    self.qian.top_bar(ui);
+                                },
+                            );
                         });
-                        if self.qian.open {
-                            ui.add_space(16.0);
-                            ui.vertical(|ui| {
-                                let qw = ui.available_width().max(360.0);
-                                ui.set_max_width(qw);
-                                let top = ui.cursor().top();
-                                // 高度一直铺到卡片底部（底部留主题条位置）
-                                let qh = (rect.bottom() - top - 54.0).clamp(240.0, 720.0);
-                                self.qian.body(ui, qh);
-                            });
-                        }
-                    });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        ui.vertical_centered(|ui| {
+                            ui.set_max_width(total);
+                            let top = ui.cursor().top();
+                            // 一直铺到卡片底部（底部给主题条留位）
+                            let qh = (rect.bottom() - top - 58.0).clamp(300.0, 900.0);
+                            self.qian.body(ui, qh, true);
+                        });
+                    } else {
+                        self.st.header_ui(ui, |ui| {
+                            self.qian.top_bar(ui);
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        ui.vertical_centered(|ui| {
+                            ui.set_max_width(total);
+                            self.st.body_ui(ui);
+                        });
+                    }
                 });
             });
             });

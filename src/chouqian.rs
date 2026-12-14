@@ -146,8 +146,10 @@ pub struct QianState {
     seed: u64,
     /// 分项是否展开
     pub full: bool,
-    /// 签筒是否展开（点「签筒」两字切换）
+    /// 签筒是否展开（展开=纯抽签模式，独占整卡）
     pub open: bool,
+    /// 宽屏独占模式：签文列限宽居中、字号放大
+    wide: bool,
 }
 
 impl Default for QianState {
@@ -158,7 +160,8 @@ impl Default for QianState {
             revealed_at: 0.0,
             seed: new_seed(),
             full: false,
-            open: true,
+            open: false,
+            wide: false,
         }
     }
 }
@@ -197,34 +200,26 @@ impl QianState {
         }
         self.cat = self.cat.min(d.len() - 1);
 
-        // 「签筒」两字即开关：收起后整栏不画，日历占满宽度
-        if !self.open {
-            let t = RichText::new("签筒 ▸").size(11.5).color(th::accent());
-            if ui
-                .add(
-                    egui::Button::new(t)
-                        .fill(egui::Color32::TRANSPARENT)
-                        .stroke(Stroke::new(1.0, th::card_stroke()))
-                        .corner_radius(CornerRadius::same(8)),
-                )
-                .on_hover_text("展开签筒")
-                .clicked()
-            {
-                self.open = true;
-            }
-            return;
-        }
+        // 「签筒」两字就是开关：收起=日历模式，展开=纯抽签模式（独占整卡）
+        let (label, tip) = if self.open {
+            ("签筒 ▾", "收起到日历")
+        } else {
+            ("签筒 ▸", "展开纯抽签模式")
+        };
+        let t = RichText::new(label)
+            .size(11.5)
+            .color(if self.open { th::muted() } else { th::accent() });
         if ui
             .add(
-                egui::Button::new(RichText::new("签筒 ▾").size(11.5).color(th::muted()))
+                egui::Button::new(t)
                     .fill(egui::Color32::TRANSPARENT)
                     .stroke(Stroke::new(1.0, th::card_stroke()))
                     .corner_radius(CornerRadius::same(8)),
             )
-            .on_hover_text("收起签筒")
+            .on_hover_text(tip)
             .clicked()
         {
-            self.open = false;
+            self.open = !self.open;
         }
         egui::ComboBox::from_id_salt("qian-cat-top")
             .selected_text(
@@ -249,12 +244,13 @@ impl QianState {
         .fill(th::accent())
         .corner_radius(CornerRadius::same(8));
         if ui.add_sized([64.0, 24.0], btn).clicked() {
+            self.open = true; // 抽签即进纯抽签模式
             self.draw(ui.ctx());
         }
     }
 
     /// 卡内签文区：常用栏快捷条 + 可滚动的签文
-    pub fn body(&mut self, ui: &mut egui::Ui, body_h: f32) {
+    pub fn body(&mut self, ui: &mut egui::Ui, body_h: f32, fill: bool) {
         let d = data();
         if d.is_empty() {
             return;
@@ -294,11 +290,12 @@ impl QianState {
         ui.separator();
         ui.add_space(6.0);
 
+        self.wide = fill;
         let cur = self.cur.clone();
         ScrollArea::vertical()
             .id_salt("qian-body")
             .max_height(body_h)
-            .auto_shrink([false, true])
+            .auto_shrink([false, !fill])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 10.0);
@@ -314,7 +311,24 @@ impl QianState {
                         });
                         ui.add_space(8.0);
                     }
-                    Some(s) => self.slip_ui(ui, s),
+                    Some(s) => {
+                        if self.wide {
+                            // 独占整卡时不要把正文拉成一行超宽，限宽 880 居中
+                            let cw = 880.0_f32.min(ui.available_width());
+                            let pad = ((ui.available_width() - cw) * 0.5).max(0.0);
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(pad);
+                                ui.vertical(|ui| {
+                                    ui.set_width(cw);
+                                    ui.set_max_width(cw);
+                                    self.slip_ui(ui, s);
+                                });
+                            });
+                        } else {
+                            self.slip_ui(ui, s);
+                        }
+                    }
                 }
             });
     }
@@ -344,18 +358,26 @@ impl QianState {
             egui::Frame::new()
                 .fill(th::ink(12))
                 .corner_radius(CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(12, 10))
+                .inner_margin(if self.wide {
+                    egui::Margin::symmetric(20, 18)
+                } else {
+                    egui::Margin::symmetric(12, 10)
+                })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    let big = self.wide;
+                    let (fs, gap) = if big { (19.0, 6.0) } else { (14.0, 2.0) };
+                    if big {
+                        ui.add_space(6.0);
+                    }
                     for line in split_verse(&s.poem) {
                         ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new(line)
-                                    .size(14.0)
-                                    .color(th::warm()),
-                            );
+                            ui.label(RichText::new(line).size(fs).color(th::warm()));
                         });
-                        ui.add_space(2.0);
+                        ui.add_space(gap);
+                    }
+                    if big {
+                        ui.add_space(6.0);
                     }
                 });
         }
@@ -372,7 +394,9 @@ impl QianState {
             return;
         }
         ui.add_space(8.0);
-        let n = if self.full { s.items.len() } else { s.items.len().min(3) };
+        // 收起态宽屏可以多放几项，不浪费整卡的高度
+        let keep = if self.wide { 6 } else { 3 };
+        let n = if self.full { s.items.len() } else { s.items.len().min(keep) };
         for (k, v) in s.items.iter().take(n) {
             ui.label(
                 RichText::new(k)
