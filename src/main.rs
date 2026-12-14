@@ -225,7 +225,11 @@ impl eframe::App for AlmanacApp {
                 // 签筒并进日历卡：栏目下拉 + 抽签 塞在顶栏「今天」左边，签文在一旁分栏显示
                 let total = ui.available_width().min(1072.0);
                 let qw = 404.0_f32;
-                let lw = (total - qw - 34.0).max(500.0);
+                let lw = if self.qian.open {
+                    (total - qw - 34.0).max(500.0)
+                } else {
+                    total
+                };
                 card().show(ui, |ui| {
                     ui.set_width(total);
                     self.st.header_ui(ui, |ui| {
@@ -256,12 +260,14 @@ impl eframe::App for AlmanacApp {
                                 });
                             }
                         });
-                        ui.vertical(|ui| {
-                            ui.set_max_width(qw);
-                            let top = ui.cursor().top();
-                            let qh = (rect.bottom() - top - 240.0).clamp(180.0, 560.0);
-                            self.qian.body(ui, qh);
-                        });
+                        if self.qian.open {
+                            ui.vertical(|ui| {
+                                ui.set_max_width(qw);
+                                let top = ui.cursor().top();
+                                let qh = (rect.bottom() - top - 240.0).clamp(180.0, 560.0);
+                                self.qian.body(ui, qh);
+                            });
+                        }
                     });
                 });
             });

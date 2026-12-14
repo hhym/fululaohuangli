@@ -146,6 +146,8 @@ pub struct QianState {
     seed: u64,
     /// 分项是否展开
     pub full: bool,
+    /// 签筒是否展开（点「签筒」两字切换）
+    pub open: bool,
 }
 
 impl Default for QianState {
@@ -156,6 +158,7 @@ impl Default for QianState {
             revealed_at: 0.0,
             seed: new_seed(),
             full: false,
+            open: true,
         }
     }
 }
@@ -193,13 +196,41 @@ impl QianState {
             return;
         }
         self.cat = self.cat.min(d.len() - 1);
+
+        // 「签筒」两字即开关：收起后整栏不画，日历占满宽度
+        if !self.open {
+            let t = RichText::new("签筒 ▸").size(11.5).color(th::accent());
+            if ui
+                .add(
+                    egui::Button::new(t)
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(Stroke::new(1.0, th::card_stroke()))
+                        .corner_radius(CornerRadius::same(8)),
+                )
+                .on_hover_text("展开签筒")
+                .clicked()
+            {
+                self.open = true;
+            }
+            return;
+        }
+        if ui
+            .add(
+                egui::Button::new(RichText::new("签筒 ▾").size(11.5).color(th::muted()))
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(Stroke::new(1.0, th::card_stroke()))
+                    .corner_radius(CornerRadius::same(8)),
+            )
+            .on_hover_text("收起签筒")
+            .clicked()
+        {
+            self.open = false;
+        }
         egui::ComboBox::from_id_salt("qian-cat-top")
             .selected_text(
-                RichText::new(format!("签筒 · {}", d[self.cat].name))
-                    .size(11.0)
-                    .color(th::txt()),
+                RichText::new(&d[self.cat].name).size(11.0).color(th::txt()),
             )
-            .width(132.0)
+            .width(118.0)
             .show_ui(ui, |ui| {
                 for (i, b) in d.iter().enumerate() {
                     if ui
