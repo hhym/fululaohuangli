@@ -367,12 +367,14 @@ impl QianState {
         }
         // 起得快、落得慢
         self.shake = lv.max(self.shake - dt * 1.8);
+        let real_shake = crate::motion::is_shaking();
         // 摇的时候要持续出帧，否则动画会停成一帧
         if self.shake > 0.01 || lv > 0.01 || self.shaking {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
         }
-        if self.shake > 0.14 {
+        // 单次轻碰（点屏幕也会有一记脉冲）不算摇，要连续几下才进摇动状态
+        if real_shake {
             self.shaking = true;
             self.calm = 0.0;
         } else if self.shaking {

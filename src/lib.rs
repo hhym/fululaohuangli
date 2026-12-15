@@ -259,7 +259,7 @@ impl eframe::App for AlmanacApp {
                 card().show(ui, |ui| {
                     ui.set_width(total);
                     // 摇一摇可以直接抽：没展开签筒时晃手机，自动进签筒再摇
-                    if !self.qian.open && motion::level() > 0.14 {
+                    if !self.qian.open && motion::is_shaking() {
                         self.qian.open = true;
                         self.qian.poke_shake();
                     }

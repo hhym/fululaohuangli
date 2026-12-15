@@ -1,7 +1,8 @@
 //! 摇一摇：安卓直接读 NDK 的 `ASensor*` 加速度计（不经 Java，也不需要权限），
 //! 桌面上按空格键模拟，方便在电脑上核对摇签筒动画。
 //!
-//! 对外只暴露三个东西：`start()` 起后台线程、`bump()` 记一次抖动、`level()` 取衰减后的强度。
+//! 对外暴露：`start()` 起后台线程、`bump()` 记一次抖动、`level()` 取衰减后的强度、
+//! `is_shaking()` 判断「是不是真的在摇」（单次轻碰不算）。
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -11,6 +12,10 @@ use std::time::Instant;
 static LEVEL: AtomicU32 = AtomicU32::new(0);
 /// 记录时刻（毫秒，进程内单调）
 static AT: AtomicU64 = AtomicU64::new(0);
+/// 连续脉冲计数：间隔在 350 ms 内的脉冲才累加，单次轻碰只会是 1
+static RUN: AtomicU32 = AtomicU32::new(0);
+/// 最近一次脉冲时刻
+static RUN_AT: AtomicU64 = AtomicU64::new(0);
 static T0: OnceLock<Instant> = OnceLock::new();
 
 fn now_ms() -> u64 {
@@ -25,7 +30,34 @@ pub fn bump(v: f32) {
     if v >= old {
         LEVEL.store(v.to_bits(), Ordering::Relaxed);
     }
-    AT.store(now_ms(), Ordering::Relaxed);
+    let now = now_ms();
+    AT.store(now, Ordering::Relaxed);
+
+    // 连续性判据：点一下屏幕也会给加速度计一记脉冲，所以只认「连续几下」
+    let prev = RUN.load(Ordering::Relaxed);
+    let run = if now.saturating_sub(RUN_AT.load(Ordering::Relaxed)) < 350 {
+        prev + 1
+    } else {
+        1
+    };
+    RUN.store(run, Ordering::Relaxed);
+    RUN_AT.store(now, Ordering::Relaxed);
+}
+
+/// 是不是真的在摇：至少连续 4 记脉冲，且最近 0.5 秒内还有脉冲
+pub fn is_shaking() -> bool {
+    static FORCE: OnceLock<Option<f32>> = OnceLock::new();
+    let forced = *FORCE.get_or_init(|| {
+        std::env::var("FLH_SHAKE")
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .map(|v| v.clamp(0.0, 1.0))
+    });
+    if let Some(f) = forced {
+        return f > 0.14;
+    }
+    RUN.load(Ordering::Relaxed) >= 4
+        && now_ms().saturating_sub(RUN_AT.load(Ordering::Relaxed)) < 500
 }
 
 /// 当前有效强度：约 0.45 秒线性衰减到 0
@@ -175,8 +207,9 @@ mod android {
                     let dy = a[1] - p[1];
                     let dz = a[2] - p[2];
                     let d = (dx * dx + dy * dy + dz * dz).sqrt();
-                    if d > 1.5 {
-                        bump(((d - 1.5) / 12.0).clamp(0.0, 1.0));
+                    // 4.0 m/s² 起步：轻碰、走路晃手都不够，得真挥起来
+                    if d > 4.0 {
+                        bump(((d - 4.0) / 14.0).clamp(0.0, 1.0));
                     }
                 }
                 prev = Some(a);
