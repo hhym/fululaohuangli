@@ -17,6 +17,10 @@
   用法：`--clock=glow:3`（按序）、`--clock=深紫霓虹`（按名）、`--clock=cyan`（旧别名）
 
   卡片只放时钟，日期、农历、干支归日历页，页脚细条另带时辰干支与值神
+- **秒表**：数码管左侧的小竖牌就是开关，点开读数变成 `MM:SS.CC`（超过一小时自动切成 `H:MM:SS`，此时不再显示百分秒）
+  - 卡内左下是「开始 / 暂停 / 继续 / 清零」，右下角给出同精度的小字读数；运行中按 40 ms 重绘，百分秒是走动的
+  - 三种时钟结构（数码管 / 翻页 / 发光）都支持小数点，秒表读数一样能切配色
+  - 关掉开关会先结算读数，下次打开接着显示，不会丢
 - **主题**：6 套配色，右下角点选即时切换，选择记在 `%APPDATA%\fululaohuangli\theme.txt`，下次启动沿用
   | id | 名称 | 明暗 |
   | --- | --- | --- |
@@ -106,12 +110,15 @@ cargo run --release
 - 字体：安卓没有 `msyh.ttc` 之类系统字体，随包编译进 1.2 MB 中文子集字体 `assets/fonts/NotoSansCJKsc-Subset.otf`（按 `src/*.rs` + `assets/chouqian.tsv` 里出现过的 5475 个字裁出来的），桌面端仍优先用系统字体
 - 存档：`android_main` 先把 `HOME` 指到应用私有目录，主题 / 时钟配色的 txt 才会落盘
 - 包名 `com.hhym.laohuangli`，minSdk 26 / targetSdk 34，一次出 **arm64-v8a + armeabi-v7a** 通用包（墨水屏设备 32 位也能装）
+- 图标：`android/res/` 下的 mipmap（48/72/96/144/192 传统图标 + 108–432 的自适应前景，底色 `#F4CE72`），源图是 `assets/icon-disc.png`（圆形金色「曆」印）
 
 ```bash
 # 依赖：rustup target add aarch64-linux-android armv7-linux-androideabi
 #      cargo install cargo-apk、Android SDK + NDK 26
-tools/build-apk.sh          # 等价于 cargo apk build --lib --release
+tools/build-apk.sh          # cargo apk build --lib --release + 图标回填 + 重签名
 ```
+
+`cargo-apk` 不支持配图标，所以脚本分两步：先让它编 native 库、生成清单，再用 `aapt2 link` 把 `android/res` 里的图标打进包里、塞回 `.so`、`zipalign` 对齐后用 `apksigner` 重签（`extractNativeLibs="true"`）。
 
 产物：`target/release/apk/fululaohuangli.apk`（约 12 MB，已签名）。
 
