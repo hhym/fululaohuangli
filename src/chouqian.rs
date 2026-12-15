@@ -156,6 +156,8 @@ pub struct QianState {
     shaking: bool,
     /// 静下来的持续时长（秒）
     calm: f32,
+    /// 出签后的冷却（秒），避免手还没放下就又抽一签
+    cool: f32,
 }
 
 impl Default for QianState {
@@ -171,6 +173,7 @@ impl Default for QianState {
             shake: 0.0,
             shaking: false,
             calm: 0.0,
+            cool: 0.0,
         }
     }
 }
@@ -367,7 +370,8 @@ impl QianState {
         }
         // 起得快、落得慢
         self.shake = lv.max(self.shake - dt * 1.8);
-        let real_shake = crate::motion::is_shaking();
+        self.cool = (self.cool - dt).max(0.0);
+        let real_shake = crate::motion::is_shaking() && self.cool <= 0.0;
         // 摇的时候要持续出帧，否则动画会停成一帧
         if self.shake > 0.01 || lv > 0.01 || self.shaking {
             ui.ctx()
@@ -382,6 +386,7 @@ impl QianState {
             if self.calm > 0.45 && self.shake < 0.04 {
                 self.shaking = false;
                 self.calm = 0.0;
+                self.cool = 1.2;
                 self.draw(ui.ctx());
             }
         }

@@ -16,6 +16,8 @@ static AT: AtomicU64 = AtomicU64::new(0);
 static RUN: AtomicU32 = AtomicU32::new(0);
 /// 最近一次脉冲时刻
 static RUN_AT: AtomicU64 = AtomicU64::new(0);
+/// 这一串连续脉冲的起点
+static RUN_START: AtomicU64 = AtomicU64::new(0);
 static T0: OnceLock<Instant> = OnceLock::new();
 
 fn now_ms() -> u64 {
@@ -38,13 +40,18 @@ pub fn bump(v: f32) {
     let run = if now.saturating_sub(RUN_AT.load(Ordering::Relaxed)) < 350 {
         prev + 1
     } else {
+        RUN_START.store(now, Ordering::Relaxed);
         1
     };
     RUN.store(run, Ordering::Relaxed);
     RUN_AT.store(now, Ordering::Relaxed);
 }
 
-/// 是不是真的在摇：至少连续 4 记脉冲，且最近 0.5 秒内还有脉冲
+/// 是不是真的在摇。
+///
+/// 点一下屏幕、磕一下桌子都会给加速度计一记（甚至连着几记）大脉冲，
+/// 所以除了「连续 6 记」，还要求这一串脉冲本身持续 0.28 秒以上——
+/// 轻碰只有几十毫秒，真摇一下至少三百毫秒。
 pub fn is_shaking() -> bool {
     static FORCE: OnceLock<Option<f32>> = OnceLock::new();
     let forced = *FORCE.get_or_init(|| {
@@ -56,8 +63,11 @@ pub fn is_shaking() -> bool {
     if let Some(f) = forced {
         return f > 0.14;
     }
-    RUN.load(Ordering::Relaxed) >= 4
-        && now_ms().saturating_sub(RUN_AT.load(Ordering::Relaxed)) < 500
+    let now = now_ms();
+    let last = RUN_AT.load(Ordering::Relaxed);
+    RUN.load(Ordering::Relaxed) >= 6
+        && now.saturating_sub(last) < 400
+        && last.saturating_sub(RUN_START.load(Ordering::Relaxed)) >= 280
 }
 
 /// 当前有效强度：约 0.45 秒线性衰减到 0
