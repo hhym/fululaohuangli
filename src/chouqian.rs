@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{Align, CornerRadius, Layout, RichText, ScrollArea, Stroke, vec2};
+use egui::{CornerRadius, RichText, ScrollArea, Stroke, vec2};
 
 use crate::theme as th;
 
@@ -150,6 +150,12 @@ pub struct QianState {
     pub open: bool,
     /// 宽屏独占模式：签文列限宽居中、字号放大
     wide: bool,
+    /// 摇签筒的当前能量 0..1（起得快、落得慢）
+    shake: f32,
+    /// 是否正在摇：摇起来置真，静下来才出签
+    shaking: bool,
+    /// 静下来的持续时长（秒）
+    calm: f32,
 }
 
 impl Default for QianState {
@@ -162,6 +168,9 @@ impl Default for QianState {
             full: false,
             open: false,
             wide: false,
+            shake: 0.0,
+            shaking: false,
+            calm: 0.0,
         }
     }
 }
@@ -290,6 +299,11 @@ impl QianState {
         ui.separator();
         ui.add_space(6.0);
 
+        // 摇一摇：手机摇动 → 签筒抖 → 停下自动出签
+        self.shake_tick(ui);
+        let t = ui.input(|i| i.time);
+        tube(ui, self.shake, t);
+
         self.wide = fill;
         let cur = self.cur.clone();
         ScrollArea::vertical()
@@ -331,6 +345,44 @@ impl QianState {
                     }
                 }
             });
+    }
+
+    /// 在签筒还没展开时就摇起来了：先把动画拨到摇动中
+    pub fn poke_shake(&mut self) {
+        self.shaking = true;
+        self.shake = self.shake.max(0.55);
+        self.calm = 0.0;
+    }
+
+    /// 把传感器/键盘的抖动攒成动画能量；摇起来再静下来（约 0.45 秒）就出签。
+    /// 桌面上按住空格键等同于摇晃手机。
+    fn shake_tick(&mut self, ui: &egui::Ui) {
+        let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
+        if ui.input(|i| i.key_down(egui::Key::Space)) {
+            crate::motion::bump(0.95);
+        }
+        let lv = crate::motion::level();
+        if std::env::var_os("FLH_DEBUG_SHAKE").is_some() {
+            eprintln!("[shake] lv={lv:.3} shake={:.3} shaking={} calm={:.3} dt={:.3}", self.shake, self.shaking, self.calm, dt);
+        }
+        // 起得快、落得慢
+        self.shake = lv.max(self.shake - dt * 1.8);
+        // 摇的时候要持续出帧，否则动画会停成一帧
+        if self.shake > 0.01 || lv > 0.01 || self.shaking {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        if self.shake > 0.14 {
+            self.shaking = true;
+            self.calm = 0.0;
+        } else if self.shaking {
+            self.calm += dt;
+            if self.calm > 0.45 && self.shake < 0.04 {
+                self.shaking = false;
+                self.calm = 0.0;
+                self.draw(ui.ctx());
+            }
+        }
     }
 
     fn slip_ui(&mut self, ui: &mut egui::Ui, s: &Slip) {
@@ -465,4 +517,166 @@ fn split_verse(poem: &str) -> Vec<String> {
             s
         })
         .collect()
+}
+/* ---------- 摇签筒 ---------- */
+
+/// 按比例压暗（k>0）或提亮（k<0）
+fn shade(c: egui::Color32, k: f32) -> egui::Color32 {
+    let f = |v: u8| -> u8 {
+        let v = v as f32;
+        let o = if k > 0.0 { v * (1.0 - k) } else { v + (255.0 - v) * -k };
+        o.clamp(0.0, 255.0) as u8
+    };
+    egui::Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+}
+
+/// 签筒：一根竹筒插着一把签。静止时微微呼吸，摇起来整根跟着快摆、签条互相磕碰。
+fn tube(ui: &mut egui::Ui, shake: f32, t: f64) {
+    // 宽屏把签筒整体放大，别在整张卡里缩成一个小图标
+    let s = if ui.available_width() > 520.0 { 1.5 } else { 1.0 };
+    let h = 170.0 * s;
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::click_and_drag());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    // 桌面上没有加速度计：按住签筒来回拖，等同于摇手机
+    if resp.dragged() {
+        let d = resp.drag_delta().length();
+        if d > 0.5 {
+            crate::motion::bump((0.3 + d * 0.05).min(0.95));
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::Grab);
+    let cx = rect.center().x;
+    let tube_w = (50.0_f32 * s).min(rect.width() * 0.22);
+    let half = tube_w * 0.5;
+    let tube_h = 82.0 * s;
+    let bottom = rect.bottom() - 26.0 * s;
+    let rim_y = bottom - tube_h;
+    let pivot = egui::pos2(cx, bottom);
+
+    // 摆角：静止时一点点呼吸，摇起来是 10 Hz 左右的快摆
+    let ang = (t * 1.5).sin() as f32 * 0.012 + (t * 10.5).sin() as f32 * 0.16 * shake;
+    let sway = (t * 16.0).sin() as f32 * 3.0 * shake;
+    let rot = |p: egui::Pos2| -> egui::Pos2 {
+        let (s, c) = (ang.sin(), ang.cos());
+        let v = p - pivot + vec2(sway, 0.0);
+        pivot + vec2(v.x * c - v.y * s, v.x * s + v.y * c)
+    };
+
+    let p = ui.painter();
+    let wood = th::warm();
+    let deep = shade(wood, 0.62);
+    let lite = shade(wood, -0.30);
+
+    // 落影：筒底一圈虚影，免得像贴纸
+    p.add(egui::Shape::ellipse_filled(
+        egui::pos2(cx, bottom + 3.0 * s),
+        vec2(half * 1.25, 5.0 * s),
+        egui::Color32::from_black_alpha(70),
+    ));
+
+    // 签条：先画，筒身盖住下半截，看起来就是插在筒里
+    let n = 9;
+    for i in 0..n {
+        let f = i as f32 / (n - 1) as f32;
+        let kick = (t * 8.0 + i as f64 * 1.9).sin() as f32;
+        let len = (32.0 + ((i * 5) % 4) as f32 * 6.5) * s;
+        let x = cx - half * 0.72 + f * half * 1.44;
+        let base = rot(egui::pos2(x, rim_y + 12.0 * s));
+        let tip = rot(egui::pos2(
+            x + (f - 0.5) * 20.0 * s + kick * 3.2 * shake * s,
+            rim_y - len + kick.abs() * 1.8 * s,
+        ));
+        p.line_segment([base, tip], Stroke::new(2.9 * s, th::cream_alpha(212)));
+        // 签头：顶端一小段朱红
+        let head = rot(egui::pos2(
+            x + (f - 0.5) * 17.0 * s + kick * 2.8 * shake * s,
+            rim_y - len + kick.abs() * 1.5 * s + 3.4 * s,
+        ));
+        p.line_segment([head, tip], Stroke::new(2.9 * s, th::seal()));
+    }
+
+    // 筒身：上宽下略收，收口才有竹筒的手感
+    let hb = half * 0.93;
+    let foot = bottom - 4.0 * s;
+    let body = vec![
+        rot(egui::pos2(cx - hb, foot)),
+        rot(egui::pos2(cx + hb, foot)),
+        rot(egui::pos2(cx + half, rim_y + 4.0)),
+        rot(egui::pos2(cx - half, rim_y + 4.0)),
+    ];
+    p.add(egui::Shape::convex_polygon(body, wood, Stroke::new(1.0, deep)));
+    // 左侧一道高光，右边压一道暗边，平面也能看出圆柱
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            rot(egui::pos2(cx - half + 3.0, rim_y + 6.0)),
+            rot(egui::pos2(cx - half + 13.0, rim_y + 6.0)),
+            rot(egui::pos2(cx - hb + 11.0, foot - 2.0)),
+            rot(egui::pos2(cx - hb + 2.0, foot - 2.0)),
+        ],
+        egui::Color32::from_white_alpha(26),
+        Stroke::NONE,
+    ));
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            rot(egui::pos2(cx + half - 5.0, rim_y + 6.0)),
+            rot(egui::pos2(cx + half, rim_y + 6.0)),
+            rot(egui::pos2(cx + hb, foot - 2.0)),
+            rot(egui::pos2(cx + hb - 5.0, foot - 2.0)),
+        ],
+        egui::Color32::from_black_alpha(40),
+        Stroke::NONE,
+    ));
+    // 竹节：两道横箍，各带一条高光
+    for k in 1..3 {
+        let y = bottom - tube_h * k as f32 / 3.0;
+        let a = rot(egui::pos2(cx - half + 1.0, y));
+        let b = rot(egui::pos2(cx + half - 1.0, y));
+        p.line_segment([a, b], Stroke::new(1.8, deep));
+        p.line_segment([a + vec2(0.0, 1.6), b + vec2(0.0, 1.6)], Stroke::new(1.0, lite));
+    }
+    // 筒底：椭圆收圆
+    p.add(egui::Shape::ellipse_filled(
+        rot(egui::pos2(cx, foot)),
+        vec2(hb, 4.4 * s),
+        shade(wood, 0.18),
+    ));
+    p.add(egui::Shape::ellipse_stroke(
+        rot(egui::pos2(cx, foot)),
+        vec2(hb, 4.4 * s),
+        Stroke::new(1.0, deep),
+    ));
+    // 红绳与流苏
+    let cord_y = rim_y + 18.0 * s;
+    p.line_segment(
+        [rot(egui::pos2(cx - half, cord_y)), rot(egui::pos2(cx + half, cord_y))],
+        Stroke::new(3.0 * s, th::seal()),
+    );
+    p.circle_filled(rot(egui::pos2(cx, cord_y + 3.4 * s)), 1.9 * s, shade(th::seal(), 0.35));
+
+    // 筒口：外圈亮木、内圈暗口，签条从暗口里伸出来
+    let rim = rot(egui::pos2(cx, rim_y + 2.0));
+    p.add(egui::Shape::ellipse_filled(rim, vec2(half + 0.8, 7.2 * s), lite));
+    p.add(egui::Shape::ellipse_filled(rim, vec2(half - 3.0, 5.2 * s), shade(wood, 0.72)));
+    p.add(egui::Shape::ellipse_stroke(
+        rim,
+        vec2(half + 0.8, 7.2 * s),
+        Stroke::new(1.0, deep),
+    ));
+
+    // 提示
+    let hint = if shake > 0.14 {
+        "摇一摇…"
+    } else {
+        "摇一摇手机 · 停下自动出签"
+    };
+    p.text(
+        egui::pos2(cx, rect.bottom() - 10.0 * s),
+        egui::Align2::CENTER_CENTER,
+        hint,
+        egui::FontId::proportional(10.0 * s),
+        if shake > 0.14 { th::accent() } else { th::dim() },
+    );
 }
