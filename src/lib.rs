@@ -4,6 +4,7 @@
 mod calendar;
 mod chouqian;
 mod clock;
+mod eink;
 #[allow(dead_code)]
 mod extras;
 mod lunar;
@@ -32,10 +33,15 @@ fn install_fonts(ctx: &egui::Context) {
         "/System/Library/Fonts/PingFang.ttc",
     ];
     let mut picked: Option<Vec<u8>> = candidates.iter().find_map(|p| std::fs::read(p).ok());
-    // 安卓没有上述系统字体路径，用随包编译进去的中文子集字体
+    // 安卓没有上述系统字体路径，用随包编译进去的中文子集字体。
+    // 墨水屏版换成同一套字形的粗体子集：灰阶屏上细笔划会被刷新吃掉，粗一档才立得住。
     #[cfg(target_os = "android")]
     if picked.is_none() {
-        picked = Some(include_bytes!("../assets/fonts/NotoSansCJKsc-Subset.otf").to_vec());
+        picked = Some(if eink::on() {
+            include_bytes!("../assets/fonts/NotoSansCJKsc-Bold-Subset.otf").to_vec()
+        } else {
+            include_bytes!("../assets/fonts/NotoSansCJKsc-Subset.otf").to_vec()
+        });
     }
     if let Some(bytes) = picked {
         let mut data = FontData::from_owned(bytes);
@@ -119,6 +125,29 @@ impl AlmanacApp {
             WARMED.store(true, std::sync::atomic::Ordering::SeqCst);
             ctx.request_repaint();
         });
+
+        // 摇一摇守卫：墨水屏静帧不重绘，没人叫醒界面就不知道手机在摇。
+        // 只在「开始摇」「停手」两个时刻各叫一两帧，摇的过程中不追帧——
+        // 墨水屏每刷一次屏都是肉眼可见的闪，动画在那里是负分。
+        {
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                let mut armed = false;
+                loop {
+                    std::thread::sleep(Duration::from_millis(80));
+                    let s = motion::is_shaking();
+                    if s && !armed {
+                        armed = true;
+                        ctx.request_repaint();
+                    } else if !s && armed {
+                        armed = false;
+                        ctx.request_repaint();
+                        std::thread::sleep(Duration::from_millis(200));
+                        ctx.request_repaint();
+                    }
+                }
+            });
+        }
 
         Self {
             st,
@@ -204,14 +233,16 @@ impl eframe::App for AlmanacApp {
                 ui.add_space(8.0);
                 ui.label(RichText::new("正在整理黄历数据…").size(12.0).color(th::muted()));
             });
-            self.theme_pills(ui.ctx());
+            if !eink::on() {
+                self.theme_pills(ui.ctx());
+            }
             ui.ctx().request_repaint_after(Duration::from_millis(120));
             return;
         }
 
         // 窄屏把主题条做成真正压在底部的固定栏，滚动区让出它的高度，
         // 不然主题胶囊会浮在七日条上面，点哪都串
-        let bar = rect.width() < 470.0;
+        let bar = rect.width() < 470.0 && !eink::on();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .max_height(if bar {
@@ -353,12 +384,18 @@ impl eframe::App for AlmanacApp {
         }
         if bar {
             self.theme_pills_bar(ui);
-        } else {
+        } else if !eink::on() {
             self.theme_pills(ui.ctx());
         }
 
-        // 秒数要走字，250 ms 一帧足够，也不至于空转
-        ui.ctx().request_repaint_after(Duration::from_millis(250));
+        // 秒数要走字，250 ms 一帧足够，也不至于空转；
+        // 墨水屏只在「分」跳变时刷一帧，静帧一律不重绘
+        let gap = if eink::on() {
+            eink::repaint_gap()
+        } else {
+            Duration::from_millis(250)
+        };
+        ui.ctx().request_repaint_after(gap);
     }
 }
 
@@ -432,6 +469,14 @@ fn safe_bottom() -> f32 {
 
 /// 统一的卡片外观：日历与签筒共用
 fn card() -> egui::Frame {
+    if eink::on() {
+        // 墨水屏：白卡片 + 实描边，圆角收小，别让柔光边糊成一圈灰
+        return egui::Frame::new()
+            .fill(egui::Color32::WHITE)
+            .stroke(Stroke::new(1.6, th::card_stroke()))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(18, 16));
+    }
     egui::Frame::new()
         .fill(th::ink(10))
         .stroke(Stroke::new(1.0, th::card_stroke()))

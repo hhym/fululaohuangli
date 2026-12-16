@@ -87,6 +87,12 @@ pub const ALL: [Theme; 6] = [
     ),
 ];
 
+/// 墨水屏专用「水墨」：只留黑白灰，纯色不渐变
+pub const EINK: Theme = Theme::new(
+    "eink", "水墨", true, 0xF7F6F2, 0xF7F6F2, 0x0E0E0E, 0x2B2B2B, 0x4D4D4D, 0x000000,
+    0x222222, 0x141414, 0x000000,
+);
+
 static CUR: AtomicUsize = AtomicUsize::new(0);
 
 pub fn index() -> usize {
@@ -94,10 +100,16 @@ pub fn index() -> usize {
 }
 
 pub fn set(i: usize) {
+    if crate::eink::on() {
+        return;
+    }
     CUR.store(i % ALL.len(), Ordering::Relaxed);
 }
 
 pub fn cur() -> &'static Theme {
+    if crate::eink::on() {
+        return &EINK;
+    }
     &ALL[index()]
 }
 
@@ -136,7 +148,11 @@ pub fn bad() -> Color32 {
 }
 
 /// 老黄历的「朱红」：日期大字、红带、生肖徽标都用它
+/// 墨水屏上变墨色，红会糊成一团灰
 pub fn seal() -> Color32 {
+    if crate::eink::on() {
+        return Color32::from_gray(0x1A);
+    }
     if cur().light {
         Color32::from_rgb(0xB2, 0x45, 0x3B)
     } else {
@@ -146,6 +162,9 @@ pub fn seal() -> Color32 {
 
 /// 平日的松绿：周一到周五的横带用它（比 good() 压暗，好托米白字）
 pub fn moss() -> Color32 {
+    if crate::eink::on() {
+        return Color32::from_gray(0x46);
+    }
     if cur().light {
         Color32::from_rgb(0x33, 0x66, 0x43)
     } else {
@@ -177,6 +196,10 @@ pub fn accent_alpha(alpha: u8) -> Color32 {
 }
 
 pub fn card_stroke() -> Color32 {
+    // 墨水屏：半透明描边混出来太浅，直接用实色中灰
+    if crate::eink::on() {
+        return Color32::from_gray(0x8A);
+    }
     ink(38)
 }
 
@@ -195,6 +218,21 @@ pub fn apply(ctx: &egui::Context) {
     v.hyperlink_color = t.accent;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, card_stroke());
     v.selection.bg_fill = accent_alpha(70);
+    if crate::eink::on() {
+        // 墨水屏：按钮要有实描边才看得出是按钮，反色用纯黑白最干净
+        v.window_fill = Color32::WHITE;
+        v.panel_fill = t.bg_top;
+        v.widgets.noninteractive.bg_fill = Color32::WHITE;
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.4, card_stroke());
+        v.widgets.inactive.bg_fill = Color32::from_gray(0xEE);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.4, Color32::from_gray(0x55));
+        v.widgets.active.bg_fill = Color32::from_gray(0xD6);
+        v.widgets.active.bg_stroke = Stroke::new(1.8, Color32::BLACK);
+        v.widgets.hovered.bg_fill = Color32::from_gray(0xE2);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.6, Color32::from_gray(0x20));
+        v.selection.bg_fill = Color32::from_gray(0xCC);
+        v.selection.stroke = Stroke::new(1.2, Color32::BLACK);
+    }
     ctx.set_theme(if t.light {
         egui::ThemePreference::Light
     } else {
@@ -206,6 +244,11 @@ pub fn apply(ctx: &egui::Context) {
 /// 背景渐变（左上 → 右下，两段插值）
 pub fn background(painter: &Painter, rect: Rect) {
     let t = cur();
+    // 墨水屏：渐变会变成一条条灰阶带，直接铺纯色
+    if crate::eink::on() {
+        painter.rect_filled(rect, 0.0, t.bg_top);
+        return;
+    }
     let mix = |f: f32| {
         let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * f) as u8;
         Color32::from_rgb(

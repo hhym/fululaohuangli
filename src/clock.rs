@@ -400,22 +400,34 @@ fn sw_text(ms: u64) -> String {
 /// 首屏时钟卡：本地时间 · 三种结构 + 十三套配色，都能点
 pub fn hero(ui: &mut egui::Ui) {
     let c = now();
-    let cur = style();
+    let ek = crate::eink::on();
+    // 墨水屏：固定段码结构，翻牌/发光那两套是动画，屏幕上全是残影
+    let cur = if ek { SEG_I } else { style() };
     let pi = palette();
     let w = ui.available_width().min(640.0);
-    let frame = egui::Frame::new()
-        .fill(theme::ink(12))
-        .stroke(Stroke::new(1.0, theme::card_stroke()))
-        .corner_radius(CornerRadius::same(18))
-        .inner_margin(egui::Margin::symmetric(18, 10));
+    let frame = if ek {
+        egui::Frame::new()
+            .fill(Color32::WHITE)
+            .stroke(Stroke::new(1.6, theme::card_stroke()))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(18, 10))
+    } else {
+        egui::Frame::new()
+            .fill(theme::ink(12))
+            .stroke(Stroke::new(1.0, theme::card_stroke()))
+            .corner_radius(CornerRadius::same(18))
+            .inner_margin(egui::Margin::symmetric(18, 10))
+    };
 
     frame.show(ui, |ui| {
         ui.set_min_width(w - 36.0);
         ui.set_max_width(w - 36.0);
 
-        let sw = sw_on();
+        let sw = !ek && sw_on();
         ui.horizontal(|ui| {
-            let title = if sw {
+            let title = if ek {
+                "本地时间 · 墨水屏".to_string()
+            } else if sw {
                 "秒表 · 百分秒".to_string()
             } else if cur == GLOW_I {
                 format!("本地时间 · {}", PALS[pi].name)
@@ -423,25 +435,27 @@ pub fn hero(ui: &mut egui::Ui) {
                 "本地时间".to_string()
             };
             ui.label(egui::RichText::new(title).size(10.5).color(theme::dim()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for i in (0..STYLES.len()).rev() {
-                    let on = i == cur;
-                    if ui
-                        .selectable_label(
-                            on,
-                            egui::RichText::new(STYLES[i]).size(10.0).color(if on {
-                                theme::txt()
-                            } else {
-                                theme::dim()
-                            }),
-                        )
-                        .clicked()
-                    {
-                        set_style(i);
+            if !ek {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for i in (0..STYLES.len()).rev() {
+                        let on = i == cur;
+                        if ui
+                            .selectable_label(
+                                on,
+                                egui::RichText::new(STYLES[i]).size(10.0).color(if on {
+                                    theme::txt()
+                                } else {
+                                    theme::dim()
+                                }),
+                            )
+                            .clicked()
+                        {
+                            set_style(i);
+                        }
                     }
-                }
-            });
+                });
+            }
         });
 
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
@@ -453,11 +467,22 @@ pub fn hero(ui: &mut egui::Ui) {
             pos2(rect.left() + 19.0, rect.center().y),
             vec2(30.0, 46.0),
         );
-        let art = Rect::from_min_max(
-            pos2(rect.left() + 40.0, rect.top()),
-            pos2(rect.right() - if nar_row { 0.0 } else { 40.0 }, rect.bottom()),
-        );
-        let text = if sw { sw_text(sw_ms()) } else { c.time.clone() };
+        let art = if ek {
+            rect
+        } else {
+            Rect::from_min_max(
+                pos2(rect.left() + 40.0, rect.top()),
+                pos2(rect.right() - if nar_row { 0.0 } else { 40.0 }, rect.bottom()),
+            )
+        };
+        // 墨水屏只走到「分」：秒数每跳一下整屏都要重画一遍
+        let text = if ek {
+            c.time.chars().take(5).collect::<String>()
+        } else if sw {
+            sw_text(sw_ms())
+        } else {
+            c.time.clone()
+        };
         // s=1 时一位数字 41、冒号 18、小数点 10、字符间 11，
         // 按当前串的实际字数反算缩放，六位时钟不会裁、四位秒表能放大
         let nd = text.chars().filter(|c| c.is_ascii_digit()).count() as f32;
@@ -477,40 +502,42 @@ pub fn hero(ui: &mut egui::Ui) {
                 _ => draw_time(&p, &text, art_d.center(), s, theme::txt()),
             }
         }
-        // 秒表开关：数码管左侧的小竖牌
-        let resp = ui.interact(pill, ui.scope_id().with("sw-toggle"), Sense::click());
-        let fill = if sw {
-            theme::accent()
-        } else if resp.hovered() {
-            theme::ink(26)
-        } else {
-            theme::ink(14)
-        };
-        p.rect_filled(pill, CornerRadius::same(9), fill);
-        p.rect_stroke(
-            pill,
-            CornerRadius::same(9),
-            Stroke::new(1.0, theme::card_stroke()),
-            StrokeKind::Inside,
-        );
-        let tc = if sw { theme::cream() } else { theme::muted() };
-        for (k, ch) in ["秒", "表"].iter().enumerate() {
-            p.text(
-                pos2(pill.center().x, pill.center().y - 9.0 + 18.0 * k as f32),
-                Align2::CENTER_CENTER,
-                ch,
-                egui::FontId::proportional(11.0),
-                tc,
+        // 秒表开关：数码管左侧的小竖牌（墨水屏上没有秒表，百分秒走字会闪成一团）
+        if !ek {
+            let resp = ui.interact(pill, ui.scope_id().with("sw-toggle"), Sense::click());
+            let fill = if sw {
+                theme::accent()
+            } else if resp.hovered() {
+                theme::ink(26)
+            } else {
+                theme::ink(14)
+            };
+            p.rect_filled(pill, CornerRadius::same(9), fill);
+            p.rect_stroke(
+                pill,
+                CornerRadius::same(9),
+                Stroke::new(1.0, theme::card_stroke()),
+                StrokeKind::Inside,
             );
-        }
-        if resp.clicked() {
-            sw_set_on(!sw);
+            let tc = if sw { theme::cream() } else { theme::muted() };
+            for (k, ch) in ["秒", "表"].iter().enumerate() {
+                p.text(
+                    pos2(pill.center().x, pill.center().y - 9.0 + 18.0 * k as f32),
+                    Align2::CENTER_CENTER,
+                    ch,
+                    egui::FontId::proportional(11.0),
+                    tc,
+                );
+            }
+            if resp.clicked() {
+                sw_set_on(!sw);
+            }
         }
 
         ui.add_space(3.0);
         if sw {
             sw_controls(ui);
-        } else {
+        } else if !ek {
             palette_strip(ui, cur, pi);
         }
         ui.add_space(1.0);

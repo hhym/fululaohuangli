@@ -305,7 +305,13 @@ impl QianState {
         // 摇一摇：手机摇动 → 签筒抖 → 停下自动出签
         self.shake_tick(ui);
         let t = ui.input(|i| i.time);
-        tube(ui, self.shake, t);
+        // 墨水屏上竹筒不跟着晃：只把「摇签中」的提示点亮，摇完一次刷出签文
+        let sh = if crate::eink::on() {
+            if self.shaking { 0.16 } else { 0.0 }
+        } else {
+            self.shake
+        };
+        tube(ui, sh, t);
 
         self.wide = fill;
         let cur = self.cur.clone();
@@ -360,6 +366,7 @@ impl QianState {
     /// 把传感器/键盘的抖动攒成动画能量；摇起来再静下来（约 0.45 秒）就出签。
     /// 桌面上按住空格键等同于摇晃手机。
     fn shake_tick(&mut self, ui: &egui::Ui) {
+        let ek = crate::eink::on();
         let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
         if ui.input(|i| i.key_down(egui::Key::Space)) {
             crate::motion::bump(0.95);
@@ -372,8 +379,8 @@ impl QianState {
         self.shake = lv.max(self.shake - dt * 1.8);
         self.cool = (self.cool - dt).max(0.0);
         let real_shake = crate::motion::is_shaking() && self.cool <= 0.0;
-        // 摇的时候要持续出帧，否则动画会停成一帧
-        if self.shake > 0.01 || lv > 0.01 || self.shaking {
+        // 摇的时候要持续出帧，否则动画会停成一帧（墨水屏不需要，动画本来就关掉了）
+        if !ek && (self.shake > 0.01 || lv > 0.01 || self.shaking) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
         }
@@ -383,7 +390,9 @@ impl QianState {
             self.calm = 0.0;
         } else if self.shaking {
             self.calm += dt;
-            if self.calm > 0.45 && self.shake < 0.04 {
+            // 墨水屏帧率看运气（一帧可能要等上百毫秒），静默判据按帧数放宽
+            let need = if ek { 0.10 } else { 0.45 };
+            if self.calm > need && self.shake < if ek { 1.0 } else { 0.04 } {
                 self.shaking = false;
                 self.calm = 0.0;
                 self.cool = 1.2;
