@@ -150,14 +150,6 @@ pub struct QianState {
     pub open: bool,
     /// 宽屏独占模式：签文列限宽居中、字号放大
     wide: bool,
-    /// 摇签筒的当前能量 0..1（起得快、落得慢）
-    shake: f32,
-    /// 是否正在摇：摇起来置真，静下来才出签
-    shaking: bool,
-    /// 静下来的持续时长（秒）
-    calm: f32,
-    /// 出签后的冷却（秒），避免手还没放下就又抽一签
-    cool: f32,
 }
 
 impl Default for QianState {
@@ -170,10 +162,6 @@ impl Default for QianState {
             full: false,
             open: false,
             wide: false,
-            shake: 0.0,
-            shaking: false,
-            calm: 0.0,
-            cool: 0.0,
         }
     }
 }
@@ -302,16 +290,8 @@ impl QianState {
         ui.separator();
         ui.add_space(6.0);
 
-        // 摇一摇：手机摇动 → 签筒抖 → 停下自动出签
-        self.shake_tick(ui);
         let t = ui.input(|i| i.time);
-        // 墨水屏上竹筒不跟着晃：只把「摇签中」的提示点亮，摇完一次刷出签文
-        let sh = if crate::eink::on() {
-            if self.shaking { 0.16 } else { 0.0 }
-        } else {
-            self.shake
-        };
-        tube(ui, sh, t);
+        tube(ui, t);
 
         self.wide = fill;
         let cur = self.cur.clone();
@@ -354,51 +334,6 @@ impl QianState {
                     }
                 }
             });
-    }
-
-    /// 在签筒还没展开时就摇起来了：先把动画拨到摇动中
-    pub fn poke_shake(&mut self) {
-        self.shaking = true;
-        self.shake = self.shake.max(0.55);
-        self.calm = 0.0;
-    }
-
-    /// 把传感器/键盘的抖动攒成动画能量；摇起来再静下来（约 0.45 秒）就出签。
-    /// 桌面上按住空格键等同于摇晃手机。
-    fn shake_tick(&mut self, ui: &egui::Ui) {
-        let ek = crate::eink::on();
-        let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
-        if ui.input(|i| i.key_down(egui::Key::Space)) {
-            crate::motion::bump(0.95);
-        }
-        let lv = crate::motion::level();
-        if std::env::var_os("FLH_DEBUG_SHAKE").is_some() {
-            eprintln!("[shake] lv={lv:.3} shake={:.3} shaking={} calm={:.3} dt={:.3}", self.shake, self.shaking, self.calm, dt);
-        }
-        // 起得快、落得慢
-        self.shake = lv.max(self.shake - dt * 1.8);
-        self.cool = (self.cool - dt).max(0.0);
-        let real_shake = crate::motion::is_shaking() && self.cool <= 0.0;
-        // 摇的时候要持续出帧，否则动画会停成一帧（墨水屏不需要，动画本来就关掉了）
-        if !ek && (self.shake > 0.01 || lv > 0.01 || self.shaking) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
-        }
-        // 单次轻碰（点屏幕也会有一记脉冲）不算摇，要连续几下才进摇动状态
-        if real_shake {
-            self.shaking = true;
-            self.calm = 0.0;
-        } else if self.shaking {
-            self.calm += dt;
-            // 墨水屏帧率看运气（一帧可能要等上百毫秒），静默判据按帧数放宽
-            let need = if ek { 0.10 } else { 0.45 };
-            if self.calm > need && self.shake < if ek { 1.0 } else { 0.04 } {
-                self.shaking = false;
-                self.calm = 0.0;
-                self.cool = 1.2;
-                self.draw(ui.ctx());
-            }
-        }
     }
 
     fn slip_ui(&mut self, ui: &mut egui::Ui, s: &Slip) {
@@ -546,24 +481,15 @@ fn shade(c: egui::Color32, k: f32) -> egui::Color32 {
     egui::Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
 }
 
-/// 签筒：一根竹筒插着一把签。静止时微微呼吸，摇起来整根跟着快摆、签条互相磕碰。
-fn tube(ui: &mut egui::Ui, shake: f32, t: f64) {
+/// 签筒：一根竹筒插着一把签，静止时微微呼吸（只是装饰，不再响应摇动）
+fn tube(ui: &mut egui::Ui, t: f64) {
     // 宽屏把签筒整体放大，别在整张卡里缩成一个小图标
     let s = if ui.available_width() > 520.0 { 1.5 } else { 1.0 };
     let h = 170.0 * s;
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::click_and_drag());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
-    // 桌面上没有加速度计：按住签筒来回拖，等同于摇手机
-    if resp.dragged() {
-        let d = resp.drag_delta().length();
-        if d > 0.5 {
-            crate::motion::bump((0.3 + d * 0.05).min(0.95));
-        }
-    }
-    resp.on_hover_cursor(egui::CursorIcon::Grab);
     let cx = rect.center().x;
     let tube_w = (50.0_f32 * s).min(rect.width() * 0.22);
     let half = tube_w * 0.5;
@@ -572,12 +498,11 @@ fn tube(ui: &mut egui::Ui, shake: f32, t: f64) {
     let rim_y = bottom - tube_h;
     let pivot = egui::pos2(cx, bottom);
 
-    // 摆角：静止时一点点呼吸，摇起来是 10 Hz 左右的快摆
-    let ang = (t * 1.5).sin() as f32 * 0.012 + (t * 10.5).sin() as f32 * 0.16 * shake;
-    let sway = (t * 16.0).sin() as f32 * 3.0 * shake;
+    // 摆角：只是一点点呼吸，别做成会被误认为「正在摇」的动效
+    let ang = (t * 1.5).sin() as f32 * 0.012;
     let rot = |p: egui::Pos2| -> egui::Pos2 {
         let (s, c) = (ang.sin(), ang.cos());
-        let v = p - pivot + vec2(sway, 0.0);
+        let v = p - pivot;
         pivot + vec2(v.x * c - v.y * s, v.x * s + v.y * c)
     };
 
@@ -602,13 +527,13 @@ fn tube(ui: &mut egui::Ui, shake: f32, t: f64) {
         let x = cx - half * 0.72 + f * half * 1.44;
         let base = rot(egui::pos2(x, rim_y + 12.0 * s));
         let tip = rot(egui::pos2(
-            x + (f - 0.5) * 20.0 * s + kick * 3.2 * shake * s,
+            x + (f - 0.5) * 20.0 * s,
             rim_y - len + kick.abs() * 1.8 * s,
         ));
         p.line_segment([base, tip], Stroke::new(2.9 * s, th::cream_alpha(212)));
         // 签头：顶端一小段朱红
         let head = rot(egui::pos2(
-            x + (f - 0.5) * 17.0 * s + kick * 2.8 * shake * s,
+            x + (f - 0.5) * 17.0 * s,
             rim_y - len + kick.abs() * 1.5 * s + 3.4 * s,
         ));
         p.line_segment([head, tip], Stroke::new(2.9 * s, th::seal()));
@@ -682,17 +607,5 @@ fn tube(ui: &mut egui::Ui, shake: f32, t: f64) {
         Stroke::new(1.0, deep),
     ));
 
-    // 提示
-    let hint = if shake > 0.14 {
-        "摇一摇…"
-    } else {
-        "摇一摇手机 · 停下自动出签"
-    };
-    p.text(
-        egui::pos2(cx, rect.bottom() - 10.0 * s),
-        egui::Align2::CENTER_CENTER,
-        hint,
-        egui::FontId::proportional(10.0 * s),
-        if shake > 0.14 { th::accent() } else { th::dim() },
-    );
+    // 引子在签筒下方单独一行，这里不再重复写一遍
 }

@@ -8,7 +8,6 @@ mod eink;
 #[allow(dead_code)]
 mod extras;
 mod lunar;
-mod motion;
 mod theme;
 
 use std::sync::Arc;
@@ -125,29 +124,6 @@ impl AlmanacApp {
             WARMED.store(true, std::sync::atomic::Ordering::SeqCst);
             ctx.request_repaint();
         });
-
-        // 摇一摇守卫：墨水屏静帧不重绘，没人叫醒界面就不知道手机在摇。
-        // 只在「开始摇」「停手」两个时刻各叫一两帧，摇的过程中不追帧——
-        // 墨水屏每刷一次屏都是肉眼可见的闪，动画在那里是负分。
-        {
-            let ctx = cc.egui_ctx.clone();
-            std::thread::spawn(move || {
-                let mut armed = false;
-                loop {
-                    std::thread::sleep(Duration::from_millis(80));
-                    let s = motion::is_shaking();
-                    if s && !armed {
-                        armed = true;
-                        ctx.request_repaint();
-                    } else if !s && armed {
-                        armed = false;
-                        ctx.request_repaint();
-                        std::thread::sleep(Duration::from_millis(200));
-                        ctx.request_repaint();
-                    }
-                }
-            });
-        }
 
         Self {
             st,
@@ -289,11 +265,6 @@ impl eframe::App for AlmanacApp {
                 let total = (ui.available_width() - 38.0).max(240.0).min(602.0);
                 card().show(ui, |ui| {
                     ui.set_width(total);
-                    // 摇一摇可以直接抽：没展开签筒时晃手机，自动进签筒再摇
-                    if !self.qian.open && motion::is_shaking() {
-                        self.qian.open = true;
-                        self.qian.poke_shake();
-                    }
                     if self.qian.open {
                         ui.horizontal(|ui| {
                             // 窄屏不再重复写「签筒」，把宽度让给右侧控件
@@ -535,8 +506,6 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
         // SAFETY: 在窗口/其它线程启动前设置环境变量，此时没有并发读取
         unsafe { std::env::set_var("HOME", dir) };
     }
-    // 摇一摇：后台读加速度计（父线程先起，不挡窗口）
-    motion::start();
     let opts = eframe::NativeOptions {
         android_app: Some(app),
         ..Default::default()
