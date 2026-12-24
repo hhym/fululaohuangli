@@ -168,15 +168,23 @@ fn blank_money(p: &egui::Painter, c: egui::Pos2, r: f32) {
     ));
 }
 
-/// 一枚钱：真钱图样（字面/幕面），翻滚时竖向压扁
-fn money_img(p: &egui::Painter, ctx: &egui::Context, c: egui::Pos2, r: f32, squash: f32, face: bool) {
+/// 一枚钱：真钱图样（字面/幕面），翻滚时竖向压扁；tint 用来做「还没掷」的暗钱
+fn money_img(
+    p: &egui::Painter,
+    ctx: &egui::Context,
+    c: egui::Pos2,
+    r: f32,
+    squash: f32,
+    face: bool,
+    tint: Color32,
+) {
     let t = coin_tex(ctx, face);
     let ry = (r * squash).max(r * 0.10);
     p.image(
         t.id(),
         Rect::from_center_size(c, vec2(r * 2.0, ry * 2.0)),
         Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        Color32::WHITE,
+        tint,
     );
 }
 
@@ -265,12 +273,17 @@ pub fn view(ui: &mut egui::Ui, now: f64, cd: &CoinDeck, compact: bool, blank: bo
             0.0
         };
         let at = pos2(c.x, c.y - lift);
-        if blank {
-            blank_money(p, at, r);
-        } else if crate::eink::on() {
-            money(p, at, r, squash, face);
+        if crate::eink::on() {
+            if blank {
+                blank_money(p, at, r);
+            } else {
+                money(p, at, r, squash, face);
+            }
+        } else if blank {
+            // 还没掷：把幕面的暗钱压在那里，别摆出一副已经落定的脸
+            money_img(p, ui.ctx(), at, r, 1.0, false, Color32::from_white_alpha(70));
         } else {
-            money_img(p, ui.ctx(), at, r, squash, face);
+            money_img(p, ui.ctx(), at, r, squash, face, Color32::WHITE);
         }
     }
 
@@ -279,7 +292,7 @@ pub fn view(ui: &mut egui::Ui, now: f64, cd: &CoinDeck, compact: bool, blank: bo
         p.text(
             legend_pos,
             Align2::CENTER_BOTTOM,
-            "字面为阳 · 幕面为阴",
+            "有字（五铢）为阳 · 光背为阴",
             FontId::proportional(10.0),
             th::muted(),
         );
