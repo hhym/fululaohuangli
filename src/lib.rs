@@ -246,7 +246,7 @@ impl eframe::App for AlmanacApp {
                 ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十一栏灵签")
+                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十二栏灵签")
                         .size(11.5)
                         .color(th::dim()),
                 );

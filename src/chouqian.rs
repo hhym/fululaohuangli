@@ -1,6 +1,7 @@
-//! 抽签：六十一栏 · 6183 支灵签
+//! 抽签：六十二栏 · 6215 支灵签
 //!
-//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支）。
+//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，62 栏 6215 支；
+//! 其中「观音灵课」三十二感应课单独放在 assets/lingke.tsv）。
 //! 抽签只用系统时间做种子，不联网、不上报。
 
 use std::sync::OnceLock;
@@ -12,6 +13,10 @@ use crate::theme as th;
 
 /// 打包进二进制的签谱：#cats 行 + 每支签一行
 const RAW: &str = include_str!("../assets/chouqian.tsv");
+
+/// 观音灵课（三十二感应课，五钱掷卦）：单独一份 TSV，
+/// 与原签谱同格式，加载后插到「观音灵签」后面那一栏。
+const LINGKE: &str = include_str!("../assets/lingke.tsv");
 
 #[derive(Clone, Default)]
 pub struct Slip {
@@ -29,10 +34,29 @@ pub struct Bucket {
 
 fn data() -> &'static Vec<Bucket> {
     static D: OnceLock<Vec<Bucket>> = OnceLock::new();
-    D.get_or_init(parse)
+    D.get_or_init(|| {
+        let mut d = parse_main();
+        let extra = parse_lingke();
+        if !extra.is_empty() {
+            // 紧挨着「观音灵签」，找不到就放最后
+            let at = d
+                .iter()
+                .position(|b| b.name == "观音灵签")
+                .map(|i| i + 1)
+                .unwrap_or(d.len());
+            d.insert(
+                at,
+                Bucket {
+                    name: "观音灵课".to_owned(),
+                    slips: extra,
+                },
+            );
+        }
+        d
+    })
 }
 
-fn parse() -> Vec<Bucket> {
+fn parse_main() -> Vec<Bucket> {
     let mut cats: Vec<String> = Vec::new();
     let mut out: Vec<Bucket> = Vec::new();
     for (i, line) in RAW.lines().enumerate() {
@@ -76,6 +100,45 @@ fn parse() -> Vec<Bucket> {
             Vec::new()
         };
         b.slips.push(Slip {
+            no: f[1].parse().unwrap_or(0),
+            luck: f[2].trim().to_owned(),
+            head: f[3].trim().to_owned(),
+            poem: f[4].trim().to_owned(),
+            items,
+        });
+    }
+    out
+}
+
+/// 观音灵课：32 课，行格式与原签谱一致（cat 列恒 0，插入时忽略）
+fn parse_lingke() -> Vec<Slip> {
+    let mut out = Vec::new();
+    for line in LINGKE.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let items = if f.len() > 5 && !f[5].is_empty() {
+            f[5]
+                .split('\u{1e}')
+                .filter_map(|kv| {
+                    let mut p = kv.splitn(2, '\u{1f}');
+                    let k = p.next()?.trim();
+                    let v = p.next().unwrap_or("").trim();
+                    if k.is_empty() || v.is_empty() {
+                        None
+                    } else {
+                        Some((k.to_owned(), v.to_owned()))
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        out.push(Slip {
             no: f[1].parse().unwrap_or(0),
             luck: f[2].trim().to_owned(),
             head: f[3].trim().to_owned(),
@@ -261,6 +324,7 @@ impl QianState {
         let quick = [
             "圣母灵签",
             "观音灵签",
+            "观音灵课",
             "关帝灵签",
             "天后灵签",
             "财神灵签",
