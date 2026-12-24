@@ -28,6 +28,8 @@ const GLOW_I: usize = GLOW as usize;
 const UNSET: u8 = 255;
 static STYLE: AtomicU8 = AtomicU8::new(UNSET);
 static PALETTE: AtomicU8 = AtomicU8::new(UNSET);
+/// 时钟卡是否收起来（只留标题行）；记在同一个 clock.txt 的 `fold` 行
+static FOLD: AtomicU8 = AtomicU8::new(UNSET);
 
 /// 秒表：三个原子量 + 一个起点时刻。运行中只记起点，读数算出来再叠加累计值，
 /// 这样每帧不用回写，也不用额外线程。
@@ -104,6 +106,25 @@ pub fn set_style(i: usize) {
     save_state();
 }
 
+/// 卡片是否收起
+pub fn folded() -> bool {
+    let v = FOLD.load(Ordering::Relaxed);
+    if v != UNSET {
+        return v == 1;
+    }
+    let f = cfg_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.lines().any(|l| l.trim() == "fold"))
+        .unwrap_or(false);
+    FOLD.store(f as u8, Ordering::Relaxed);
+    f
+}
+
+pub fn set_folded(v: bool) {
+    FOLD.store(v as u8, Ordering::Relaxed);
+    save_state();
+}
+
 pub fn set_palette(i: usize) {
     PALETTE.store((i % PALS.len()) as u8, Ordering::Relaxed);
     save_state();
@@ -163,11 +184,14 @@ fn save_state() {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let body = match STYLE.load(Ordering::Relaxed) {
+        let mut body = match STYLE.load(Ordering::Relaxed) {
             SEG => "seg".to_string(),
             FLIP => "flip".to_string(),
             _ => format!("glow:{}", PALETTE.load(Ordering::Relaxed)),
         };
+        if FOLD.load(Ordering::Relaxed) == 1 {
+            body.push_str("\nfold");
+        }
         let _ = std::fs::write(p, body);
     }
 }
@@ -424,18 +448,53 @@ pub fn hero(ui: &mut egui::Ui) {
         ui.set_max_width(w - 36.0);
 
         let sw = !ek && sw_on();
+        let fold = folded();
         ui.horizontal(|ui| {
             let title = if ek {
                 "本地时间 · 墨水屏".to_string()
-            } else if sw {
+            } else if sw && !fold {
                 "秒表 · 百分秒".to_string()
-            } else if cur == GLOW_I {
+            } else if sw {
+                "秒表".to_string()
+            } else if cur == GLOW_I && !fold {
                 format!("本地时间 · {}", PALS[pi].name)
             } else {
                 "本地时间".to_string()
             };
-            ui.label(egui::RichText::new(title).size(10.5).color(theme::dim()));
-            if !ek {
+            // 标题和「收起/展开」都能点，整行不画图标，省得字体缺字变成方框
+            let mut hit = ui
+                .add(
+                    egui::Button::new(egui::RichText::new(title).size(10.5).color(theme::dim()))
+                        .frame(false),
+                )
+                .on_hover_text(if fold { "展开时间显示" } else { "收起时间显示" })
+                .clicked();
+            ui.spacing_mut().item_spacing.x = 4.0;
+            hit |= ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(if fold { "展开" } else { "收起" })
+                            .size(10.0)
+                            .color(theme::accent()),
+                    )
+                    .frame(false),
+                )
+                .clicked();
+            if hit {
+                set_folded(!fold);
+            }
+            if fold {
+                // 收起来也得看得见几点：小号读数贴在标题行右侧
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let small = if sw { sw_text(sw_ms()) } else { c.time.clone() };
+                    ui.label(
+                        egui::RichText::new(small)
+                            .size(12.5)
+                            .color(theme::txt())
+                            .monospace(),
+                    );
+                });
+            } else if !ek {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for i in (0..STYLES.len()).rev() {
@@ -457,6 +516,12 @@ pub fn hero(ui: &mut egui::Ui) {
                 });
             }
         });
+        if fold {
+            if sw && sw_running() {
+                ui.ctx().request_repaint_after(Duration::from_millis(200));
+            }
+            return;
+        }
 
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
         let p = ui.painter().clone();

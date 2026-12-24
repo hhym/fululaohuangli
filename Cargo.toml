@@ -1,6 +1,6 @@
 [package]
 name = "fululaohuangli"
-version = "0.5.20"
+version = "0.5.21"
 edition = "2024"
 description = "福禄老黄历 — 基于 Rust + egui 的万年历 / 甲子 / 老黄历桌面应用"
 license = "MIT"
