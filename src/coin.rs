@@ -8,6 +8,30 @@ use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, pos2, vec
 
 use crate::theme as th;
 
+/// 真钱图样：正面带篆书（字面），背面光素（幕面）。
+/// 直接内嵌成 128×128 的裸 RGBA，省掉 png 解码依赖（离线编译）与解码耗时。
+const FACE_RGBA: &[u8] = include_bytes!("../assets/coin_face.rgba");
+const BACK_RGBA: &[u8] = include_bytes!("../assets/coin_back.rgba");
+const TEX: usize = 128;
+
+fn coin_tex(ctx: &egui::Context, face: bool) -> egui::TextureHandle {
+    let id = egui::Id::new(if face { "coin-tex-face" } else { "coin-tex-back" });
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let img = egui::ColorImage::from_rgba_unmultiplied(
+        [TEX, TEX],
+        if face { FACE_RGBA } else { BACK_RGBA },
+    );
+    let t = ctx.load_texture(
+        if face { "coin-face" } else { "coin-back" },
+        img,
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
 /// 一副钱：六枚（金钱课）还是五枚（观音灵课）
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Deck {
@@ -144,7 +168,19 @@ fn blank_money(p: &egui::Painter, c: egui::Pos2, r: f32) {
     ));
 }
 
-/// 一枚钱：外圆（翻滚时压扁成胶囊）+ 钱缘 + 字/幕
+/// 一枚钱：真钱图样（字面/幕面），翻滚时竖向压扁
+fn money_img(p: &egui::Painter, ctx: &egui::Context, c: egui::Pos2, r: f32, squash: f32, face: bool) {
+    let t = coin_tex(ctx, face);
+    let ry = (r * squash).max(r * 0.10);
+    p.image(
+        t.id(),
+        Rect::from_center_size(c, vec2(r * 2.0, ry * 2.0)),
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+/// 墨水屏那套：没有灰阶可用，画成黑白钱（外圆 + 钱缘 + 字/幕）
 fn money(p: &egui::Painter, c: egui::Pos2, r: f32, squash: f32, face: bool) {
     let (fill, stroke, text) = colors(face);
     let ry = (r * squash).max(r * 0.10);
@@ -181,7 +217,7 @@ fn money(p: &egui::Painter, c: egui::Pos2, r: f32, squash: f32, face: bool) {
 pub fn view(ui: &mut egui::Ui, now: f64, cd: &CoinDeck, compact: bool, blank: bool) {
     let n = cd.deck.n();
     let (r, gap) = if compact {
-        (14.0, 8.0)
+        (15.5, 9.0)
     } else {
         match cd.deck {
             Deck::Six => (19.0, 13.0),
@@ -228,10 +264,13 @@ pub fn view(ui: &mut egui::Ui, now: f64, cd: &CoinDeck, compact: bool, blank: bo
         } else {
             0.0
         };
+        let at = pos2(c.x, c.y - lift);
         if blank {
-            blank_money(p, pos2(c.x, c.y - lift), r);
+            blank_money(p, at, r);
+        } else if crate::eink::on() {
+            money(p, at, r, squash, face);
         } else {
-            money(p, pos2(c.x, c.y - lift), r, squash, face);
+            money_img(p, ui.ctx(), at, r, squash, face);
         }
     }
 
