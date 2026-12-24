@@ -5,7 +5,7 @@
 //! 抽签只用系统时间做种子，不联网、不上报。
 
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{CornerRadius, RichText, ScrollArea, Stroke, vec2};
 
@@ -202,11 +202,25 @@ fn new_seed() -> u64 {
     n ^ (std::process::id() as u64) << 32 | 1
 }
 
+/// 摇签筒的时长：桌面走连续摆动（三下），墨水屏一帧一下、慢一点
+fn shake_secs() -> f64 {
+    if crate::eink::on() {
+        // 三张定格 × 半秒：每一摆都留得住，出签排在第三摆之后
+        1.5
+    } else {
+        1.05
+    }
+}
+
 pub struct QianState {
     pub cat: usize,
     pub cur: Option<Slip>,
     pub revealed_at: f64,
     seed: u64,
+    /// 正在摇：起摇时刻（egui 的 time）
+    shake: Option<f64>,
+    /// 本轮签筒已经摇出过签，得收起再展开才能再摇
+    spent: bool,
     /// 分项是否展开
     pub full: bool,
     /// 签筒是否展开（展开=纯抽签模式，独占整卡）
@@ -222,6 +236,8 @@ impl Default for QianState {
             cur: None,
             revealed_at: 0.0,
             seed: new_seed(),
+            shake: None,
+            spent: false,
             full: false,
             open: false,
             wide: false,
@@ -230,7 +246,12 @@ impl Default for QianState {
 }
 
 impl QianState {
+    /// 立即出签（命令行 `--qian=`、切换栏目后重抽都走这条，不进动画）
     pub fn draw(&mut self, ctx: &egui::Context) {
+        self.pick(ctx);
+    }
+
+    fn pick(&mut self, ctx: &egui::Context) {
         let d = data();
         if d.is_empty() {
             return;
@@ -243,6 +264,57 @@ impl QianState {
         self.cur = Some(b.slips[i].clone());
         self.revealed_at = ctx.input(|i| i.time);
         self.full = false;
+    }
+
+    /// 起摇：只在「签筒里还没摇出这一签」时成立
+    fn begin_shake(&mut self, ctx: &egui::Context) {
+        if self.spent || self.shake.is_some() {
+            return;
+        }
+        self.shake = Some(ctx.input(|i| i.time));
+        self.cur = None; // 摇的时候先把上一签收走
+        self.full = false;
+        ctx.request_repaint();
+    }
+
+    /// 摇满三下就出签；返回是否正在摇（调用方据此加快重绘）
+    fn settle(&mut self, ctx: &egui::Context) -> bool {
+        let Some(t0) = self.shake else {
+            return false;
+        };
+        let now = ctx.input(|i| i.time);
+        if now - t0 >= shake_secs() {
+            self.shake = None;
+            self.spent = true;
+            self.pick(ctx);
+            ctx.request_repaint();
+            false
+        } else {
+            // 墨水屏一帧一下（三重摇姿各刷一次），普通屏按 16ms 走满帧
+            let step = if crate::eink::on() { 500 } else { 16 };
+            ctx.request_repaint_after(Duration::from_millis(step));
+            true
+        }
+    }
+
+    fn shaking(&self) -> bool {
+        self.shake.is_some()
+    }
+
+    /// 摇姿：返回 (摆幅包络, 相位)。相位 3 周 = 摇三下；墨水屏只给三张定格。
+    fn shake_pose(&self, t: f64) -> (f32, f64) {
+        let Some(t0) = self.shake else {
+            return (0.0, 0.0);
+        };
+        let p = ((t - t0) / shake_secs()).clamp(0.0, 1.0);
+        if crate::eink::on() {
+            // 三帧：左、右、左，每帧一个静态姿势，不给墨水屏留残影
+            let dir = if (p * 3.0).floor() as i32 % 2 == 0 { 1.0 } else { -1.0 };
+            (0.9 * dir, 0.25)
+        } else {
+            let env = (1.0 - p).powf(0.35) as f32;
+            (env, p * 3.0)
+        }
     }
 
     pub fn cat_name(&self) -> &'static str {
@@ -283,6 +355,11 @@ impl QianState {
             .clicked()
         {
             self.open = !self.open;
+            // 「下次打开签筒」才解锁：收起时清空本轮，再展开就能接着摇
+            if self.open {
+                self.spent = false;
+                self.shake = None;
+            }
         }
         egui::ComboBox::from_id_salt("qian-cat-top")
             .selected_text(
@@ -296,19 +373,45 @@ impl QianState {
                         .clicked()
                     {
                         self.cat = i;
+                        // 换了一栏就是另一只签筒，重新可摇
+                        self.spent = false;
+                        self.shake = None;
                     }
                 }
             });
+        // 签筒里一次只出一签：摇过之后按钮变灰，收起再展开才解锁
+        let (label, live) = if self.shaking() {
+            ("摇动中", false)
+        } else if self.spent {
+            ("已出签", false)
+        } else if self.cur.is_some() {
+            ("再摇一签", true)
+        } else {
+            ("摇签", true)
+        };
         let btn = egui::Button::new(
-            RichText::new(if self.cur.is_some() { "再抽一签" } else { "抽签" })
+            RichText::new(label)
                 .size(11.5)
-                .color(th::cream()),
+                .color(if live { th::cream() } else { th::dim() }),
         )
-        .fill(th::accent())
-        .corner_radius(CornerRadius::same(8));
-        if ui.add_sized([56.0, 24.0], btn).clicked() {
-            self.open = true; // 抽签即进纯抽签模式
-            self.draw(ui.ctx());
+        .fill(if live { th::accent() } else { th::ink(18) })
+        .corner_radius(CornerRadius::same(8))
+        .sense(if live { egui::Sense::click() } else { egui::Sense::hover() });
+        if ui
+            .add_sized([56.0, 24.0], btn)
+            .on_hover_text(if self.spent {
+                "收起签筒再展开，才能再摇一签"
+            } else {
+                "摇三下，签自落"
+            })
+            .clicked()
+        {
+            // 日历模式下点「摇签」＝顺手把签筒展开，这一下也算「打开签筒」
+            if !self.open {
+                self.open = true;
+                self.spent = false;
+            }
+            self.begin_shake(ui.ctx());
         }
     }
 
@@ -354,8 +457,31 @@ impl QianState {
         ui.separator();
         ui.add_space(6.0);
 
+        // 摇满三下就出签（这一步要在画筒之前，出签当帧就能看到签文）
+        self.settle(ui.ctx());
         let t = ui.input(|i| i.time);
-        tube(ui, t);
+        let (swing, phase) = self.shake_pose(t);
+        tube(ui, t, swing, phase);
+        if self.shaking() {
+            ui.add_space(2.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("摇一摇……")
+                        .size(11.0)
+                        .color(th::accent())
+                        .strong(),
+                );
+            });
+        } else if self.spent {
+            ui.add_space(2.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("签已落 · 收起签筒再展开，可再摇一签")
+                        .size(10.5)
+                        .color(th::dim()),
+                );
+            });
+        }
 
         self.wide = fill;
         let cur = self.cur.clone();
@@ -371,7 +497,7 @@ impl QianState {
                         ui.add_space(8.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                RichText::new("心中默念所问之事，点右上「抽签」摇一签")
+                                RichText::new("心中默念所问之事，点右上「摇签」摇三下")
                                     .size(12.0)
                                     .color(th::muted()),
                             );
@@ -546,7 +672,7 @@ fn shade(c: egui::Color32, k: f32) -> egui::Color32 {
 }
 
 /// 签筒：一根竹筒插着一把签，静止时微微呼吸（只是装饰，不再响应摇动）
-fn tube(ui: &mut egui::Ui, t: f64) {
+fn tube(ui: &mut egui::Ui, t: f64, swing: f32, phase: f64) {
     // 宽屏把签筒整体放大，别在整张卡里缩成一个小图标
     let s = if ui.available_width() > 520.0 { 1.5 } else { 1.0 };
     let h = 170.0 * s;
@@ -558,12 +684,14 @@ fn tube(ui: &mut egui::Ui, t: f64) {
     let tube_w = (50.0_f32 * s).min(rect.width() * 0.22);
     let half = tube_w * 0.5;
     let tube_h = 82.0 * s;
-    let bottom = rect.bottom() - 26.0 * s;
+    // 摇动时整根筒会离地颠一下，静止时只有极轻的呼吸
+    let wob = (phase * std::f64::consts::TAU).sin() as f32;
+    let lift = swing * wob.abs() * 3.2;
+    let bottom = rect.bottom() - 26.0 * s - lift;
     let rim_y = bottom - tube_h;
     let pivot = egui::pos2(cx, bottom);
 
-    // 摆角：只是一点点呼吸，别做成会被误认为「正在摇」的动效
-    let ang = (t * 1.5).sin() as f32 * 0.012;
+    let ang = (t * 1.5).sin() as f32 * 0.012 + swing * wob * 0.22;
     let rot = |p: egui::Pos2| -> egui::Pos2 {
         let (s, c) = (ang.sin(), ang.cos());
         let v = p - pivot;
@@ -586,7 +714,8 @@ fn tube(ui: &mut egui::Ui, t: f64) {
     let n = 9;
     for i in 0..n {
         let f = i as f32 / (n - 1) as f32;
-        let kick = (t * 8.0 + i as f64 * 1.9).sin() as f32;
+        // 摇起来签条互相磕碰，幅度随摆幅放大
+        let kick = (t * 8.0 + i as f64 * 1.9).sin() as f32 * (1.0 + swing.abs() * 2.6);
         let len = (32.0 + ((i * 5) % 4) as f32 * 6.5) * s;
         let x = cx - half * 0.72 + f * half * 1.44;
         let base = rot(egui::pos2(x, rim_y + 12.0 * s));
