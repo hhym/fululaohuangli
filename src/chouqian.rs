@@ -1,8 +1,7 @@
-//! 抽签：六十三栏 · 6279 支灵签
+//! 抽签：六十一栏 · 6183 支灵签 + 铜钱课（六枚金钱课 64 卦 / 五枚观音灵课 32 课）
 //!
-//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支；
-//! 其中「观音灵课」三十二感应课放在 assets/lingke.tsv，
-//! 「金钱课」六十四卦放在 assets/jinqian.tsv）。
+//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支）；
+//! 铜钱课的两副钱在 assets/jinqian.tsv（64 卦，带六爻）与 assets/lingke.tsv（32 课，带五钱课象）。
 //! 抽签只用系统时间做种子，不联网、不上报。
 
 use std::sync::OnceLock;
@@ -10,17 +9,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{CornerRadius, RichText, ScrollArea, Stroke, vec2};
 
+use crate::coin::{self, CoinDeck, Deck};
 use crate::theme as th;
 
 /// 打包进二进制的签谱：#cats 行 + 每支签一行
 const RAW: &str = include_str!("../assets/chouqian.tsv");
 
-/// 观音灵课（三十二感应课，五钱掷卦）：单独一份 TSV，
-/// 与原签谱同格式，加载后插到「观音灵签」后面那一栏。
+/// 观音灵课（三十二感应课，五钱掷卦）：五枚铜钱的课象表，不进签筒栏目。
 const LINGKE: &str = include_str!("../assets/lingke.tsv");
 
-/// 金钱课（六十四卦金钱课）：同样单独一份 TSV，
-/// 加载后插到「观音灵课」后面。
+/// 金钱课（六十四卦金钱课）：六枚铜钱的卦表，第 7 列是六爻（自下而上，1=阳）。
 const JINQIAN: &str = include_str!("../assets/jinqian.tsv");
 
 #[derive(Clone, Default)]
@@ -30,6 +28,8 @@ pub struct Slip {
     pub head: String,
     pub poem: String,
     pub items: Vec<(String, String)>,
+    /// 六爻自下而上（true=阳）。只有「金钱课」有，用来按六枚铜钱的正背对卦
+    pub lines: Option<[bool; 6]>,
 }
 
 pub struct Bucket {
@@ -39,43 +39,60 @@ pub struct Bucket {
 
 fn data() -> &'static Vec<Bucket> {
     static D: OnceLock<Vec<Bucket>> = OnceLock::new();
-    D.get_or_init(|| {
-        let mut d = parse_main();
-        let extra = parse_lingke();
-        if !extra.is_empty() {
-            // 紧挨着「观音灵签」，找不到就放最后
-            let at = d
-                .iter()
-                .position(|b| b.name == "观音灵签")
-                .map(|i| i + 1)
-                .unwrap_or(d.len());
-            d.insert(
-                at,
-                Bucket {
-                    name: "观音灵课".to_owned(),
-                    slips: extra,
-                },
-            );
+    D.get_or_init(parse_main)
+}
+
+/// 观音灵课：五枚铜钱掷出来的 32 课，不占签筒栏目
+fn lingke() -> &'static Vec<Slip> {
+    static D: OnceLock<Vec<Slip>> = OnceLock::new();
+    D.get_or_init(|| parse_extra(LINGKE))
+}
+
+/// 金钱课：六枚铜钱摇出来的 64 卦，不占签筒栏目
+fn jinqian() -> &'static Vec<Slip> {
+    static D: OnceLock<Vec<Slip>> = OnceLock::new();
+    D.get_or_init(|| parse_extra(JINQIAN))
+}
+
+/// 按铜钱落面对课：六枚走金钱课（六爻），五枚走观音灵课（五钱课象）
+pub fn coin_draw(deck: Deck, faces: &[bool]) -> Option<Slip> {
+    const EL: [char; 5] = ['金', '木', '水', '火', '土'];
+    match deck {
+        Deck::Six => {
+            let mut key = [false; 6];
+            for (i, k) in key.iter_mut().enumerate() {
+                *k = *faces.get(i).unwrap_or(&false);
+            }
+            jinqian().iter().find(|s| s.lines == Some(key)).cloned()
         }
-        let coins = parse_extra(JINQIAN);
-        if !coins.is_empty() {
-            // 紧跟在「观音灵课」后面，没有就退到「观音灵签」后面
-            let at = d
+        Deck::Five => {
+            let want: String = (0..5)
+                .map(|i| {
+                    if *faces.get(i).unwrap_or(&false) {
+                        EL[i]
+                    } else {
+                        '○'
+                    }
+                })
+                .collect();
+            lingke()
                 .iter()
-                .position(|b| b.name == "观音灵课")
-                .or_else(|| d.iter().position(|b| b.name == "观音灵签"))
-                .map(|i| i + 1)
-                .unwrap_or(d.len());
-            d.insert(
-                at,
-                Bucket {
-                    name: "金钱课".to_owned(),
-                    slips: coins,
-                },
-            );
+                .find(|s| {
+                    s.items
+                        .iter()
+                        .find(|(k, _)| k == "卦象")
+                        .map(|(_, v)| {
+                            v.chars()
+                                .filter(|c| *c == '○' || EL.contains(c))
+                                .take(5)
+                                .collect::<String>()
+                                == want
+                        })
+                        .unwrap_or(false)
+                })
+                .cloned()
         }
-        d
-    })
+    }
 }
 
 fn parse_main() -> Vec<Bucket> {
@@ -127,6 +144,7 @@ fn parse_main() -> Vec<Bucket> {
             head: f[3].trim().to_owned(),
             poem: f[4].trim().to_owned(),
             items,
+            lines: None,
         });
     }
     out
@@ -165,12 +183,24 @@ fn parse_extra(src: &str) -> Vec<Slip> {
         } else {
             Vec::new()
         };
+        let lines = f.get(6).and_then(|c| {
+            let c = c.trim();
+            if c.len() != 6 || !c.chars().all(|ch| ch == '0' || ch == '1') {
+                return None;
+            }
+            let mut a = [false; 6];
+            for (i, ch) in c.chars().enumerate() {
+                a[i] = ch == '1';
+            }
+            Some(a)
+        });
         out.push(Slip {
             no: f[1].parse().unwrap_or(0),
             luck: f[2].trim().to_owned(),
             head: f[3].trim().to_owned(),
             poem: f[4].trim().to_owned(),
             items,
+            lines,
         });
     }
     out
@@ -186,6 +216,52 @@ pub fn stats() -> (usize, usize) {
 pub fn index_of(name: &str) -> Option<usize> {
     let n = name.trim().trim_start_matches("--qian=").trim_end_matches("灵签");
     data().iter().position(|b| b.name.trim_end_matches("灵签") == n || b.name == name.trim())
+}
+
+/// 铜钱课自检：64 / 32 种落面是不是都能对上唯一一课
+pub fn coin_check() -> String {
+    let mut out = String::new();
+    let mut bad6 = 0;
+    let mut set6 = std::collections::HashSet::new();
+    for m in 0u32..64 {
+        let faces: Vec<bool> = (0..6).map(|i| (m >> i) & 1 == 1).collect();
+        match coin_draw(Deck::Six, &faces) {
+            Some(s) => {
+                set6.insert(s.head.clone());
+            }
+            None => bad6 += 1,
+        }
+    }
+    let mut bad5 = 0;
+    let mut set5 = std::collections::HashSet::new();
+    for m in 0u32..32 {
+        let faces: Vec<bool> = (0..5).map(|i| (m >> i) & 1 == 1).collect();
+        match coin_draw(Deck::Five, &faces) {
+            Some(s) => {
+                set5.insert(s.head.clone());
+            }
+            None => bad5 += 1,
+        }
+    }
+    out.push_str(&format!(
+        "铜钱课：六枚 {:?} 对应 {}/64（缺 {}）\n",
+        Deck::Six,
+        set6.len(),
+        bad6
+    ));
+    out.push_str(&format!(
+        "铜钱课：五枚 {:?} 对应 {}/32（缺 {}）\n",
+        Deck::Five,
+        set5.len(),
+        bad5
+    ));
+    if let Some(s) = coin_draw(Deck::Six, &[true; 6]) {
+        out.push_str(&format!("六枚全阳 → {}\n", s.head));
+    }
+    if let Some(s) = coin_draw(Deck::Five, &[true; 5]) {
+        out.push_str(&format!("五枚全字 → {}\n", s.head));
+    }
+    out
 }
 
 /// 命令行自检文本：各栏签数 + 抽样
@@ -239,8 +315,20 @@ fn shake_secs() -> f64 {
     }
 }
 
+/// 抽法：竹筒摇签 / 铜钱掷卦
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Tube,
+    Coin,
+}
+
 pub struct QianState {
     pub cat: usize,
+    /// 抽法（竹筒 / 铜钱课），只在签筒展开时可选
+    pub mode: Mode,
+    /// 铜钱课那一副钱
+    pub coin: CoinDeck,
     pub cur: Option<Slip>,
     pub revealed_at: f64,
     seed: u64,
@@ -260,6 +348,8 @@ impl Default for QianState {
     fn default() -> Self {
         Self {
             cat: 0,
+            mode: Mode::Tube,
+            coin: CoinDeck::default(),
             cur: None,
             revealed_at: 0.0,
             seed: new_seed(),
@@ -328,6 +418,38 @@ impl QianState {
         self.shake.is_some()
     }
 
+    /// 掷六枚 / 五枚钱：每枚随机落面，翻完才出课
+    fn begin_toss(&mut self, ctx: &egui::Context) {
+        let n = self.coin.deck.n();
+        self.coin.faces = (0..n)
+            .map(|_| (next_rand(&mut self.seed) >> 20) & 1 == 1)
+            .collect();
+        self.coin.start = Some(ctx.input(|i| i.time));
+        self.cur = None; // 上一课先收走
+        self.full = false;
+        ctx.request_repaint();
+    }
+
+    /// 钱停下来就出课；返回是否还在翻（调用方据此加快重绘）
+    fn coin_settle(&mut self, ctx: &egui::Context) -> bool {
+        let Some(t0) = self.coin.start else {
+            return false;
+        };
+        let now = ctx.input(|i| i.time);
+        if now - t0 >= coin::toss_secs() {
+            self.coin.start = None;
+            self.cur = coin_draw(self.coin.deck, &self.coin.faces);
+            self.revealed_at = now;
+            self.full = false;
+            ctx.request_repaint();
+            false
+        } else {
+            let step = if crate::eink::on() { 500 } else { 16 };
+            ctx.request_repaint_after(Duration::from_millis(step));
+            true
+        }
+    }
+
     /// 摇姿：返回 (摆幅包络, 相位)。相位 3 周 = 摇三下；墨水屏只给三张定格。
     fn shake_pose(&self, t: f64) -> (f32, f64) {
         let Some(t0) = self.shake else {
@@ -388,6 +510,92 @@ impl QianState {
                 self.shake = None;
             }
         }
+        // 抽法切换：「铜钱课」和「摇签」并排，铜钱课里再选六枚还是五枚
+        if self.open {
+            let coin_on = self.mode == Mode::Coin;
+            let (label, tip) = if coin_on {
+                ("竹筒", "换回摇签筒")
+            } else {
+                ("铜钱课", "改掷铜钱：六枚摇金钱课，五枚掷观音灵课")
+            };
+            let t = RichText::new(label)
+                .size(11.0)
+                .color(if coin_on { th::cream() } else { th::muted() });
+            let b = egui::Button::new(t)
+                .fill(if coin_on {
+                    th::accent()
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(Stroke::new(
+                    1.0,
+                    if coin_on { th::accent() } else { th::card_stroke() },
+                ))
+                .corner_radius(CornerRadius::same(8));
+            if ui.add_sized([50.0, 24.0], b).on_hover_text(tip).clicked() {
+                self.mode = if coin_on { Mode::Tube } else { Mode::Coin };
+                // 换抽法等于换一件事，手上的签/课先收走
+                self.cur = None;
+                self.spent = false;
+                self.shake = None;
+                self.coin.start = None;
+            }
+        }
+
+        if self.open && self.mode == Mode::Coin {
+            // 牌组＝枚数：六枚金钱课 / 五枚观音灵课
+            egui::ComboBox::from_id_salt("qian-deck")
+                .selected_text(
+                    RichText::new(self.coin.deck.label())
+                        .size(10.5)
+                        .color(th::txt()),
+                )
+                .width(106.0)
+                .show_ui(ui, |ui| {
+                    for d in Deck::ALL {
+                        if ui
+                            .selectable_label(
+                                d == self.coin.deck,
+                                format!("{} · {}（{} 枚）", d.count_word(), d.name(), d.n()),
+                            )
+                            .clicked()
+                            && d != self.coin.deck
+                        {
+                            self.coin.deck = d;
+                            self.coin.resize();
+                            self.cur = None;
+                        }
+                    }
+                });
+
+            let tossing = self.coin.tossing(ui.input(|i| i.time));
+            let label = if tossing {
+                "翻滚中"
+            } else if self.cur.is_some() {
+                "再掷一课"
+            } else {
+                "掷钱"
+            };
+            let live = !tossing;
+            let btn = egui::Button::new(
+                RichText::new(label)
+                    .size(11.5)
+                    .color(if live { th::cream() } else { th::dim() }),
+            )
+            .fill(if live { th::accent() } else { th::ink(18) })
+            .corner_radius(CornerRadius::same(8))
+            .sense(if live { egui::Sense::click() } else { egui::Sense::hover() });
+            if ui
+                .add_sized([62.0, 24.0], btn)
+                .on_hover_text(format!("掷 {} 枚铜钱", self.coin.deck.n()))
+                .clicked()
+            {
+                self.open = true;
+                self.begin_toss(ui.ctx());
+            }
+            return;
+        }
+
         egui::ComboBox::from_id_salt("qian-cat-top")
             .selected_text(
                 RichText::new(&d[self.cat].name).size(11.0).color(th::txt()),
@@ -438,6 +646,7 @@ impl QianState {
                 self.open = true;
                 self.spent = false;
             }
+            self.mode = Mode::Tube;
             self.begin_shake(ui.ctx());
         }
     }
@@ -451,67 +660,99 @@ impl QianState {
         self.cat = self.cat.min(d.len() - 1);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
 
-        let quick = [
-            "圣母灵签",
-            "观音灵签",
-            "观音灵课",
-            "金钱课",
-            "关帝灵签",
-            "天后灵签",
-            "财神灵签",
-            "黄大仙灵签",
-            "月老灵签",
-        ];
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            ui.label(
-                RichText::new(format!("{} 栏 · {} 支", d.len(), stats().1))
-                    .size(10.0)
-                    .color(th::dim()),
-            );
-            ui.add_space(4.0);
-            for q in quick {
-                if let Some(i) = d.iter().position(|b| b.name == q) {
-                    let on = i == self.cat;
-                    let mut t = RichText::new(q.replace("灵签", "")).size(10.5);
-                    t = if on { t.color(th::accent()).strong() } else { t.color(th::muted()) };
-                    if ui.selectable_label(on, t).clicked() && !on {
-                        self.cat = i;
+        // 栏目快捷条只在竹筒里用；铜钱课用的是另一套卦表，别让它误导
+        if self.mode == Mode::Tube {
+            let quick = [
+                "圣母灵签",
+                "观音灵签",
+                "关帝灵签",
+                "天后灵签",
+                "财神灵签",
+                "黄大仙灵签",
+                "月老灵签",
+            ];
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                ui.label(
+                    RichText::new(format!("{} 栏 · {} 支", d.len(), stats().1))
+                        .size(10.0)
+                        .color(th::dim()),
+                );
+                ui.add_space(4.0);
+                for q in quick {
+                    if let Some(i) = d.iter().position(|b| b.name == q) {
+                        let on = i == self.cat;
+                        let mut t = RichText::new(q.replace("灵签", "")).size(10.5);
+                        t = if on {
+                            t.color(th::accent()).strong()
+                        } else {
+                            t.color(th::muted())
+                        };
+                        if ui.selectable_label(on, t).clicked() && !on {
+                            self.cat = i;
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(6.0);
 
-        // 摇满三下就出签（这一步要在画筒之前，出签当帧就能看到签文）
+        // 摇满三下就出签 / 钱停就出课（这一步要在画之前，出结果当帧就能看到签文）
         self.settle(ui.ctx());
+        self.coin_settle(ui.ctx());
         let t = ui.input(|i| i.time);
-        let (swing, phase) = self.shake_pose(t);
         let top0 = ui.cursor().top();
-        // 出签之后签筒收一半，把高度让给签文（解签要能往下拉得动）
-        let compact = self.cur.is_some() && !self.shaking();
-        tube(ui, t, swing, phase, compact);
-        if self.shaking() {
+        if self.mode == Mode::Coin {
+            // 出了课就把钱缩成一排，把高度让给签文
+            let compact = self.cur.is_some() && !self.coin.tossing(t);
+            let n = self.coin.deck.n();
+            let tossing = self.coin.tossing(t);
+            let blank = self.cur.is_none() && !tossing;
+            coin::view(ui, t, &self.coin, compact, blank);
             ui.add_space(2.0);
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new("摇一摇……")
-                        .size(11.0)
-                        .color(th::accent())
-                        .strong(),
-                );
+                let (txt, col) = if tossing {
+                    (format!("{n} 枚铜钱翻滚中……"), th::accent())
+                } else if self.cur.is_some() {
+                    (
+                        format!("{} 钱已定 · 可再掷一课，或往下拉看解", self.coin.deck.count_word()),
+                        th::dim(),
+                    )
+                } else {
+                    (
+                        format!("心中默念所问之事，点「掷钱」掷 {n} 枚"),
+                        th::muted(),
+                    )
+                };
+                ui.label(RichText::new(txt).size(10.5).color(col));
             });
-        } else if self.spent {
-            ui.add_space(2.0);
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new("签已落 · 收起签筒再展开，可再摇一签")
-                        .size(10.5)
-                        .color(th::dim()),
-                );
-            });
+        } else {
+            let (swing, phase) = self.shake_pose(t);
+            // 出签之后签筒收一半，把高度让给签文（解签要能往下拉得动）
+            let compact = self.cur.is_some() && !self.shaking();
+            tube(ui, t, swing, phase, compact);
+            if self.shaking() {
+                ui.add_space(2.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("摇一摇……")
+                            .size(11.0)
+                            .color(th::accent())
+                            .strong(),
+                    );
+                });
+            } else if self.spent {
+                ui.add_space(2.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("签已落 · 收起签筒再展开，可再摇一签")
+                            .size(10.5)
+                            .color(th::dim()),
+                    );
+                });
+            }
         }
 
         self.wide = fill;
@@ -534,11 +775,13 @@ impl QianState {
                     None => {
                         ui.add_space(8.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new("心中默念所问之事，点右上「摇签」摇三下")
-                                    .size(12.0)
-                                    .color(th::muted()),
-                            );
+                            if self.mode == Mode::Tube {
+                                ui.label(
+                                    RichText::new("心中默念所问之事，点右上「摇签」摇三下")
+                                        .size(12.0)
+                                        .color(th::muted()),
+                                );
+                            }
                         });
                         ui.add_space(8.0);
                     }

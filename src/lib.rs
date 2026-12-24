@@ -3,6 +3,7 @@
 
 mod calendar;
 mod chouqian;
+mod coin;
 mod clock;
 mod eink;
 #[allow(dead_code)]
@@ -116,6 +117,15 @@ impl AlmanacApp {
             }
             qian.open = true; // 带了签就先进抽签模式
             qian.draw(&cc.egui_ctx);
+        }
+        // --coin[=六|五] 直接进铜钱课（截图核对用）
+        if let Some(a) = std::env::args().skip(1).find(|a| a.starts_with("--coin")) {
+            qian.mode = chouqian::Mode::Coin;
+            qian.open = true;
+            if a.ends_with("五") {
+                qian.coin.deck = crate::coin::Deck::Five;
+                qian.coin.resize();
+            }
         }
 
         let ctx = cc.egui_ctx.clone();
@@ -246,7 +256,7 @@ impl eframe::App for AlmanacApp {
                 ui.label(RichText::new("福禄老黄历").size(24.0).strong().color(th::txt()));
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十三栏灵签")
+                    RichText::new("万年历 · 六十甲子 · 宜忌冲煞 · 六十一栏灵签")
                         .size(11.5)
                         .color(th::dim()),
                 );
@@ -457,6 +467,10 @@ fn card() -> egui::Frame {
 
 /// 桌面入口：`--chouqian-check` / `--selfcheck` 两个自检参数只在桌面上有意义
 pub fn run_desktop() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--coin-check") {
+        print!("{}", chouqian::coin_check());
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--chouqian-check") {
         let p = std::env::current_exe()
             .ok()
