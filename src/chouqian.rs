@@ -1,7 +1,8 @@
-//! 抽签：六十二栏 · 6215 支灵签
+//! 抽签：六十三栏 · 6279 支灵签
 //!
-//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，62 栏 6215 支；
-//! 其中「观音灵课」三十二感应课单独放在 assets/lingke.tsv）。
+//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支；
+//! 其中「观音灵课」三十二感应课放在 assets/lingke.tsv，
+//! 「金钱课」六十四卦放在 assets/jinqian.tsv）。
 //! 抽签只用系统时间做种子，不联网、不上报。
 
 use std::sync::OnceLock;
@@ -17,6 +18,10 @@ const RAW: &str = include_str!("../assets/chouqian.tsv");
 /// 观音灵课（三十二感应课，五钱掷卦）：单独一份 TSV，
 /// 与原签谱同格式，加载后插到「观音灵签」后面那一栏。
 const LINGKE: &str = include_str!("../assets/lingke.tsv");
+
+/// 金钱课（六十四卦金钱课）：同样单独一份 TSV，
+/// 加载后插到「观音灵课」后面。
+const JINQIAN: &str = include_str!("../assets/jinqian.tsv");
 
 #[derive(Clone, Default)]
 pub struct Slip {
@@ -49,6 +54,23 @@ fn data() -> &'static Vec<Bucket> {
                 Bucket {
                     name: "观音灵课".to_owned(),
                     slips: extra,
+                },
+            );
+        }
+        let coins = parse_extra(JINQIAN);
+        if !coins.is_empty() {
+            // 紧跟在「观音灵课」后面，没有就退到「观音灵签」后面
+            let at = d
+                .iter()
+                .position(|b| b.name == "观音灵课")
+                .or_else(|| d.iter().position(|b| b.name == "观音灵签"))
+                .map(|i| i + 1)
+                .unwrap_or(d.len());
+            d.insert(
+                at,
+                Bucket {
+                    name: "金钱课".to_owned(),
+                    slips: coins,
                 },
             );
         }
@@ -112,8 +134,13 @@ fn parse_main() -> Vec<Bucket> {
 
 /// 观音灵课：32 课，行格式与原签谱一致（cat 列恒 0，插入时忽略）
 fn parse_lingke() -> Vec<Slip> {
+    parse_extra(LINGKE)
+}
+
+/// 与主签谱同格式的补充签表（观音灵课、金钱课都用这个）
+fn parse_extra(src: &str) -> Vec<Slip> {
     let mut out = Vec::new();
-    for line in LINGKE.lines() {
+    for line in src.lines() {
         if line.trim().is_empty() {
             continue;
         }
@@ -428,6 +455,7 @@ impl QianState {
             "圣母灵签",
             "观音灵签",
             "观音灵课",
+            "金钱课",
             "关帝灵签",
             "天后灵签",
             "财神灵签",
