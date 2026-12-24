@@ -461,7 +461,10 @@ impl QianState {
         self.settle(ui.ctx());
         let t = ui.input(|i| i.time);
         let (swing, phase) = self.shake_pose(t);
-        tube(ui, t, swing, phase);
+        let top0 = ui.cursor().top();
+        // 出签之后签筒收一半，把高度让给签文（解签要能往下拉得动）
+        let compact = self.cur.is_some() && !self.shaking();
+        tube(ui, t, swing, phase, compact);
         if self.shaking() {
             ui.add_space(2.0);
             ui.vertical_centered(|ui| {
@@ -485,12 +488,19 @@ impl QianState {
 
         self.wide = fill;
         let cur = self.cur.clone();
+        // 签筒和提示占掉多少，签文区就只拿剩下的，免得滚动条被卡片裁到屏幕外
+        let used = ui.cursor().top() - top0;
+        let list_h = (body_h - used).max(140.0);
         ScrollArea::vertical()
             .id_salt("qian-body")
-            .max_height(body_h)
+            .max_height(list_h)
             .auto_shrink([false, !fill])
+            // 触屏要能直接往下拖：默认只在识别到触摸屏时才开，这里强制打开
+            .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
+                // 签文里的 Label 一旦可选，手指往下拖就变成「选字」而不是滚动
+                ui.style_mut().interaction.selectable_labels = false;
                 ui.set_width(ui.available_width() - 10.0);
                 match &cur {
                     None => {
@@ -672,10 +682,16 @@ fn shade(c: egui::Color32, k: f32) -> egui::Color32 {
 }
 
 /// 签筒：一根竹筒插着一把签，静止时微微呼吸（只是装饰，不再响应摇动）
-fn tube(ui: &mut egui::Ui, t: f64, swing: f32, phase: f64) {
-    // 宽屏把签筒整体放大，别在整张卡里缩成一个小图标
-    let s = if ui.available_width() > 520.0 { 1.5 } else { 1.0 };
-    let h = 170.0 * s;
+fn tube(ui: &mut egui::Ui, t: f64, swing: f32, phase: f64, compact: bool) {
+    // 宽屏把签筒整体放大，别在整张卡里缩成一个小图标；
+    // 出了签就收成小筒，剩下的高度留给签文
+    let mut s = if ui.available_width() > 520.0 { 1.5 } else { 1.0 };
+    let mut h = 170.0 * s;
+    if compact {
+        // 出签后缩成一枚小筒，只当氛围，高度让给签文
+        s = 0.38;
+        h = 64.0;
+    }
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
