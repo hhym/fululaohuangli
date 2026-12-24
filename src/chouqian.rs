@@ -1,6 +1,8 @@
-//! 抽签：六十一栏 · 6183 支灵签
+//! 抽签：八十五栏 · 9456 支灵签
 //!
-//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，61 栏 6183 支）。
+//! 签筒完全离线，签谱随程序打包（assets/chouqian.tsv，85 栏 9456 支）：
+//! 原 mingzimi 61 栏为基础，另并入天天灵签 / 君子阁 / 星尘算命三站新签本 26 栏，
+//! 并对 20 个原签文残缺的栏目改用三站完整签本重排、剔除 2 个全栏无签诗的重复栏目。
 //! 抽签只用系统时间做种子，不联网、不上报。
 
 use std::sync::OnceLock;
@@ -10,8 +12,21 @@ use egui::{Align, CornerRadius, Layout, RichText, ScrollArea, Stroke, vec2};
 
 use crate::theme as th;
 
-/// 打包进二进制的签谱：#cats 行 + 每支签一行
-const RAW: &str = include_str!("../assets/chouqian.tsv");
+/// 打包进二进制的签谱（gzip）：#cats 行 + 每支签一行
+const RAW_GZ: &[u8] = include_bytes!("../assets/chouqian.tsv.gz");
+
+/// 解压后的签谱文本，首次使用时解压一次（约 50ms）
+fn raw() -> &'static str {
+    static R: OnceLock<String> = OnceLock::new();
+    R.get_or_init(|| {
+        use std::io::Read;
+        let mut s = String::new();
+        if let Err(e) = flate2::read::GzDecoder::new(RAW_GZ).read_to_string(&mut s) {
+            eprintln!("签谱解压失败: {e}");
+        }
+        s
+    })
+}
 
 #[derive(Clone, Default)]
 pub struct Slip {
@@ -35,7 +50,7 @@ fn data() -> &'static Vec<Bucket> {
 fn parse() -> Vec<Bucket> {
     let mut cats: Vec<String> = Vec::new();
     let mut out: Vec<Bucket> = Vec::new();
-    for (i, line) in RAW.lines().enumerate() {
+    for (i, line) in raw().lines().enumerate() {
         if i == 0 {
             let mut it = line.split('\t');
             let _ = it.next(); // #cats
@@ -266,6 +281,9 @@ impl QianState {
             "财神灵签",
             "黄大仙灵签",
             "月老灵签",
+            "罗汉灵签",
+            "诸葛神算",
+            "文王神卦",
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
