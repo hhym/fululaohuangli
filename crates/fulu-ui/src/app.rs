@@ -213,10 +213,18 @@ impl<A: FuluApp> eframe::App for Shell<A> {
         let narrow_hint = ctx.screen_rect().width() < 470.0;
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::symmetric(
-                if narrow_hint { 10 } else { 18 },
-                if narrow_hint { 8 } else { 14 },
-            )))
+            .frame({
+                let mx = if narrow_hint { 10 } else { 18 };
+                let my = if narrow_hint { 8 } else { 14 };
+                egui::Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: mx,
+                        right: mx,
+                        top: my + top_inset(),
+                        bottom: my,
+                    })
+            })
             .show(ctx, |ui| {
                 let narrow = ui.available_width() < 470.0;
                 // ── 标题区（窄屏收小，别把内容区挤掉）
@@ -385,6 +393,25 @@ fn apply_style(ctx: &egui::Context, th: &Theme) {
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
     style.spacing.button_padding = Vec2::new(8.0, 3.0);
     ctx.set_style(style);
+}
+
+/// 顶部安全边（逻辑点）。
+///
+/// 安卓上窗口就是整屏，状态栏是盖在内容上面的一层，顶上的标题会被压掉半行，
+/// 所以安卓默认让出状态栏那条（720×1280/320dpi 上是 48px = 24 逻辑点）。
+/// 桌面端为 0；真机上想再抬高/压低，用 `FLH_TOP` 覆盖（单位逻辑点）。
+fn top_inset() -> i8 {
+    if let Some(v) = std::env::var("FLH_TOP")
+        .ok()
+        .and_then(|s| s.trim().parse::<i8>().ok())
+    {
+        return v.max(0);
+    }
+    if cfg!(target_os = "android") {
+        24
+    } else {
+        0
+    }
 }
 
 /// 启动应用。

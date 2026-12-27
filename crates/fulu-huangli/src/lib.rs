@@ -484,6 +484,9 @@ impl Huangli {
 
     /// 签筒视图：筒口分组 + 签的正身
     fn sign_body(&mut self, ui: &mut egui::Ui, th: &Theme, now: f64) {
+        // 先量好这一层的宽度：顶部按钮行会把父级撑宽，
+        // 后面筒口胶囊、签诗块都按这个上限收边，免得整页溢出右边。
+        let cap = ui.available_width();
         let mut shaking = false;
         if let Some(t0) = self.shake_t0 {
             if now - t0 >= SHAKE_SECS {
@@ -532,17 +535,47 @@ impl Huangli {
         ui.add_space(6.0);
 
         // 筒口：全部 + 签数最多的几口筒
+        // 胶囊装在 Frame 里，`horizontal_wrapped` 不肯给它换行，只会把父级撑宽，
+        // 所以这里自己按每行 4 个排，行宽不会越界。
         let mut pick_tube: Option<Option<&'static str>> = None;
-        ui.horizontal_wrapped(|ui| {
-            if widgets::chip(ui, th, "全部", self.tube.is_none()).clicked() {
-                pick_tube = Some(None);
+        // 窄屏竖向金贵：只给 6 口筒（合「全部」共 7 枚，两行排完），
+        // 要更多筒就去「签本」里选。
+        let tubes = if fulu_ui::narrow(ui) { top_tubes(6) } else { top_tubes(8) };
+        if fulu_ui::narrow(ui) {
+            // 窄屏：把「全部」并进同一串，每行 4 枚
+            let mut items: Vec<Option<&'static str>> = vec![None];
+            items.extend(tubes.iter().map(|(t, _, _)| Some(*t)));
+            for chunk in items.chunks(4) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    for it in chunk {
+                        match it {
+                            None => {
+                                if widgets::chip(ui, th, "全部", self.tube.is_none()).clicked() {
+                                    pick_tube = Some(None);
+                                }
+                            }
+                            Some(tube) => {
+                                if widgets::chip(ui, th, tube, self.tube == Some(*tube)).clicked() {
+                                    pick_tube = Some(Some(*tube));
+                                }
+                            }
+                        }
+                    }
+                });
             }
-            for (tube, _decks, _cnt) in top_tubes(8) {
-                if widgets::chip(ui, th, tube, self.tube == Some(*tube)).clicked() {
-                    pick_tube = Some(Some(*tube));
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if widgets::chip(ui, th, "全部", self.tube.is_none()).clicked() {
+                    pick_tube = Some(None);
                 }
-            }
-        });
+                for (tube, _decks, _cnt) in tubes {
+                    if widgets::chip(ui, th, tube, self.tube == Some(*tube)).clicked() {
+                        pick_tube = Some(Some(*tube));
+                    }
+                }
+            });
+        }
         if let Some(t) = pick_tube {
             self.tube = t;
         }
@@ -554,7 +587,7 @@ impl Huangli {
         if let Some(ph) = phase {
             ui.add_space(((ph * 40.0).sin() * 2.0).max(0.0));
         }
-        view_sign::sign_view(ui, th, &signs::DECKS[self.sign_deck], &self.sign);
+        view_sign::sign_view(ui, th, &signs::DECKS[self.sign_deck], &self.sign, cap);
         self.deck_window(ui.ctx(), th);
     }
 

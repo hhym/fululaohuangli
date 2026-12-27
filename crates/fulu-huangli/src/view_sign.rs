@@ -9,8 +9,9 @@ use fulu_ui::prelude::*;
 
 use crate::signs::{Deck, Sign};
 
-/// 签的正身
-pub fn sign_view(ui: &mut Ui, th: &Theme, deck: &Deck, s: &Sign) {
+/// 签的正身。`cap` 是外部量好的可用宽度：签诗块必须按它收边，
+/// 否则内部算出的 `available_width` 会被撑大的父级带跑、整块溢出右边。
+pub fn sign_view(ui: &mut Ui, th: &Theme, deck: &Deck, s: &Sign, cap: f32) {
     // 签号 + 吉凶
     ui.horizontal(|ui| {
         ui.label(
@@ -37,10 +38,13 @@ pub fn sign_view(ui: &mut Ui, th: &Theme, deck: &Deck, s: &Sign) {
         }
     });
     ui.add_space(2.0);
-    ui.label(
-        RichText::new(format!("{}　·　古人：{}", deck.name, s.ancient))
-            .size(th.fs_small)
-            .color(th.text_dim),
+    ui.add(
+        egui::Label::new(
+            RichText::new(format!("{}　·　古人：{}", deck.name, s.ancient))
+                .size(th.fs_small)
+                .color(th.text_dim),
+        )
+        .wrap(),
     );
     ui.add_space(6.0);
 
@@ -53,7 +57,7 @@ pub fn sign_view(ui: &mut Ui, th: &Theme, deck: &Deck, s: &Sign) {
     let body = th.fs_body + 2.0;
     let line_h = body * 1.55;
     let pad = 12.0;
-    let w = ui.available_width();
+    let w = ui.available_width().min(cap).max(120.0);
     let h = pad * 2.0 + lines.len() as f32 * line_h - (line_h - body);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let p = ui.painter();
