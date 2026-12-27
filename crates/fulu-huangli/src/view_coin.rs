@@ -473,6 +473,9 @@ fn rand_bits(n: usize) -> Vec<u8> {
 
 /// 铜钱卦卡的身：返回 true 表示这一下点了「摇卦」
 pub fn coin_body(ui: &mut egui::Ui, th: &Theme, st: &mut CoinState, now: f64) {
+    // 开画之前先量宽度：这页有长小字和六枚钱，等画完再问 available_width
+    // 已经被撑大的父级带跑了（会报成 600+，弹窗就按宽屏 740 排出去）。
+    let body_w = ui.available_width();
     if st.settle(now) {
         ui.ctx().request_repaint();
     }
@@ -690,8 +693,10 @@ pub fn coin_body(ui: &mut egui::Ui, th: &Theme, st: &mut CoinState, now: f64) {
         }
     }
 
-    wall_window(ui.ctx(), th, st);
-    detail_window(ui.ctx(), th, st);
+    // 弹窗宽度按开画前量到的可用宽算（逻辑点）。安卓上 screen_rect 报的是整屏，
+    // 用定宽（740/660）会让窗口横着跑出屏幕、两侧列被裁。
+    wall_window(ui.ctx(), th, st, body_w);
+    detail_window(ui.ctx(), th, st, body_w);
 }
 
 /// 金钱卦的结果
@@ -1108,7 +1113,7 @@ fn draw_coin(
 
 /// 「一览」：六十四卦 / 三十二课全谱，点一个看正文
 /// 本卦详解：卦辞 / 典故 / 象曰 太长，单独开窗读
-fn detail_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
+fn detail_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState, avail_w: f32) {
     if !st.detail {
         return;
     }
@@ -1122,10 +1127,12 @@ fn detail_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
     };
     let mut open = true;
     // 窄屏（360 逻辑点）用整屏宽减边距，别让 660 宽的详解页跑出屏幕
-    let screen = ctx.screen_rect();
-    let narrow = screen.width() < 470.0;
+    let narrow = avail_w < 470.0;
     let (w, h) = if narrow {
-        ((screen.width() - 16.0).max(300.0), (screen.height() - 70.0).max(320.0))
+        (
+            (avail_w - 8.0).max(300.0),
+            (avail_w * 1.55).clamp(360.0, 558.0),
+        )
     } else {
         (660.0, 545.0)
     };
@@ -1180,7 +1187,7 @@ fn detail_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
     st.detail = open;
 }
 
-fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
+fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState, avail_w: f32) {
     if !st.wall {
         return;
     }
@@ -1193,8 +1200,7 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
     };
     // 一屏放得下就不滚：按行列数算窗体高度，别留一大片白。
     // 窄屏改两列（灵课也两列），一行塞四条会横着溢出屏幕。
-    let screen = ctx.screen_rect();
-    let narrow = screen.width() < 470.0;
+    let narrow = avail_w < 470.0;
     let (cols, row_h) = match (kind, narrow) {
         (CoinKind::Jin, false) => (4usize, 24.0f32),
         (CoinKind::Ling, false) => (3usize, 24.0f32),
@@ -1206,7 +1212,7 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
     };
     let rows = (n + cols - 1) / cols;
     let w = if narrow {
-        (screen.width() - 16.0).max(300.0)
+        (avail_w - 8.0).max(300.0)
     } else {
         match kind {
             CoinKind::Jin => 740.0,
@@ -1214,7 +1220,8 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
         }
     };
     let h = if narrow {
-        (78.0 + rows as f32 * row_h + 64.0).min(screen.height() - 60.0)
+        (78.0 + rows as f32 * row_h + 64.0)
+            .min((avail_w * 1.55).clamp(360.0, 558.0))
     } else {
         78.0 + rows as f32 * row_h + 64.0
     };
@@ -1256,7 +1263,8 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
                                         if ui.selectable_label(on, label).clicked() {
                                             pick = Some(j.lines.to_vec());
                                         }
-                                        if i % 4 == 3 {
+                                        // 换行按实际列数，别写死 4：窄屏两列时要两格一换行
+                                        if (i + 1) % cols == 0 {
                                             ui.end_row();
                                         }
                                     }
@@ -1285,7 +1293,7 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
                                                 .collect();
                                             pick = Some(faces);
                                         }
-                                        if i % 3 == 2 {
+                                        if (i + 1) % cols == 0 {
                                             ui.end_row();
                                         }
                                     }
@@ -1304,7 +1312,6 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
                     );
                 });
         });
-    let picked = pick.is_some();
     let picked = pick.is_some();
     if let Some(f) = pick {
         st.faces = Some(f);

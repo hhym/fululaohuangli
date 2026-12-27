@@ -321,17 +321,21 @@ impl Huangli {
     }
 
     /// 选签谱：一屏看全，带搜索
-    fn deck_window(&mut self, ctx: &egui::Context, th: &Theme) {
+    ///
+    /// `avail_w` 是主内容区的可用宽度（逻辑点）。窗口宽按它算而不是
+    /// `screen_rect()`：窄屏用 540 定宽会让右边那截（套数/支数、关闭钮）被裁掉。
+    fn deck_window(&mut self, ctx: &egui::Context, th: &Theme, avail_w: f32) {
         if !self.picker {
             return;
         }
         let mut open = true;
         let mut chosen: Option<Option<usize>> = None;
-        // 窄屏别用 540 的定宽：屏幕只有 360，右边那截（套数/支数、关闭钮）会被裁掉
-        let screen = ctx.screen_rect();
-        let narrow_win = screen.width() < 470.0;
+        let narrow_win = avail_w < 470.0;
         let (win_w, win_h) = if narrow_win {
-            ((screen.width() - 20.0).max(280.0), (screen.height() - 120.0).max(320.0))
+            (
+                (avail_w - 8.0).max(280.0),
+                (avail_w * 1.55).clamp(360.0, 560.0),
+            )
         } else {
             (540.0, 500.0)
         };
@@ -612,7 +616,6 @@ impl Huangli {
             ui.add_space(((ph * 40.0).sin() * 2.0).max(0.0));
         }
         view_sign::sign_view(ui, th, &signs::DECKS[self.sign_deck], &self.sign, cap);
-        self.deck_window(ui.ctx(), th);
     }
 
     /// 月历卡头
@@ -765,6 +768,8 @@ impl FuluApp for Huangli {
     fn body(&mut self, ui: &mut egui::Ui, th: &Theme) {
         self.sync_link();
         let now = ui.input(|i| i.time);
+        // 这一层的可用宽（逻辑点）：弹窗宽度一律按它算，别信 screen_rect
+        let body_w = ui.available_width();
 
         // ── 1. 时钟卡
         if let Some(i) = view_clock::clock_card(
@@ -860,6 +865,9 @@ impl FuluApp for Huangli {
                 view_cal::hours_row(ui, th, &self.day);
             });
         }
+
+        // ── 4. 选签谱弹窗：放这一层统一画，日历/月历/签筒页点「签本」都能弹
+        self.deck_window(ui.ctx(), th, body_w);
     }
 }
 
