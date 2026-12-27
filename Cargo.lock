@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "fulu-huangli"
-version = "0.6.19"
+version = "0.6.20"
 dependencies = [
  "chrono",
  "eframe",
@@ -700,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "fulu-ui"
-version = "0.6.19"
+version = "0.6.20"
 dependencies = [
  "eframe",
  "egui",

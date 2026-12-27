@@ -310,10 +310,17 @@ pub fn month_view(
     let dim = almanac::days_in_month(year, month);
     let rows = (lead + dim as usize + 6) / 7;
 
-    // 列间距留 6px：格子各自成块，七列一眼能数清
-    let gap = 6.0;
-    let cell_w = ((ui.available_width() - gap * 6.0) / 7.0).floor().max(44.0);
-    let cell_h = 52.0;
+    // 列间距留 6px：格子各自成块，七列一眼能数清。
+    // 窄屏（360 逻辑点）放不下 44 的格子，间距和字号都得缩，否则七列横着溢出。
+    let narrow = ui.available_width() < 470.0;
+    let gap = if narrow { 4.0 } else { 6.0 };
+    let cell_w = ((ui.available_width() - gap * 6.0) / 7.0)
+        .floor()
+        .max(if narrow { 0.0 } else { 44.0 });
+    let cell_h = if narrow { 46.0 } else { 52.0 };
+    let pad = if narrow { 4.0 } else { 6.0 };
+    let day_sz = if narrow { 12.0 } else { 13.0 };
+    let small_sz = if narrow { 9.0 } else { 10.5 };
     let head_w = ["一", "二", "三", "四", "五", "六", "日"];
 
     // 整块自己排：一张画布上按行列算坐标，列宽绝对一致，谁也挤不歪
@@ -371,10 +378,10 @@ pub fn month_view(
         }
         txt(
             p,
-            cell.left() + 6.0,
-            cell.top() + 5.0,
+            cell.left() + pad,
+            cell.top() + pad * 0.8,
             &day_no.to_string(),
-            13.0,
+            day_sz,
             th.text,
             Align2::LEFT_TOP,
         );
@@ -387,21 +394,34 @@ pub fn month_view(
                 .skip(1)
                 .collect::<String>(),
         };
+        if narrow {
+            // 窄屏格子只有 38 宽：农历/节气挪到第二行左边，别和日号抢地方
+            txt(
+                p,
+                cell.left() + pad,
+                cell.top() + pad + 14.0,
+                &small,
+                small_sz,
+                if brief.term.is_some() { ZHU } else { th.text_weak },
+                Align2::LEFT_TOP,
+            );
+        } else {
+            txt(
+                p,
+                cell.right() - pad,
+                cell.top() + pad,
+                &small,
+                small_sz,
+                if brief.term.is_some() { ZHU } else { th.text_weak },
+                Align2::RIGHT_TOP,
+            );
+        }
         txt(
             p,
-            cell.right() - 5.0,
-            cell.top() + 7.0,
-            &small,
-            10.5,
-            if brief.term.is_some() { ZHU } else { th.text_weak },
-            Align2::RIGHT_TOP,
-        );
-        txt(
-            p,
-            cell.left() + 6.0,
-            cell.bottom() - 6.0,
+            cell.left() + pad,
+            cell.bottom() - pad,
             &brief.ganzhi,
-            10.5,
+            small_sz,
             th.text_weak,
             Align2::LEFT_BOTTOM,
         );
@@ -417,8 +437,14 @@ pub fn month_view(
 /// 年历视图：12 个月块，点一块跳到该月月历
 pub fn year_view(ui: &mut Ui, th: &Theme, year: i32) -> Option<(i32, u32)> {
     let mut hit = None;
-    let gap = 8.0;
-    let w = (ui.available_width() - gap * 3.0) / 4.0;
+    // 窄屏（360 逻辑点）：格子窄一半，月建去掉「月」字、节气只留名目，
+    // 不然「1月」会和「庚子月」叠在一起、节气日期横着跑出卡片。
+    let narrow = ui.available_width() < 470.0;
+    let gap = if narrow { 6.0 } else { 8.0 };
+    let w = ((ui.available_width() - gap * 3.0) / 4.0)
+        .floor()
+        .max(if narrow { 0.0 } else { 120.0 });
+    let card_h = if narrow { 70.0 } else { 74.0 };
     for row in 0..3 {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -429,7 +455,7 @@ pub fn year_view(ui: &mut Ui, th: &Theme, year: i32) -> Option<(i32, u32)> {
                 };
                 let mid = NaiveDate::from_ymd_opt(year, m, 15).unwrap_or(first);
                 let dm = almanac::for_date(mid);
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 74.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, card_h), Sense::click());
                 let p = ui.painter();
                 p.rect_filled(rect, CornerRadius::same(9), th.panel);
                 p.rect_stroke(
@@ -438,46 +464,92 @@ pub fn year_view(ui: &mut Ui, th: &Theme, year: i32) -> Option<(i32, u32)> {
                     Stroke::new(1.0_f32, th.line),
                     egui::StrokeKind::Inside,
                 );
-                txt(
-                    p,
-                    rect.left() + 10.0,
-                    rect.top() + 8.0,
-                    &format!("{}月", m),
-                    15.0,
-                    th.text,
-                    Align2::LEFT_TOP,
-                );
-                txt(
-                    p,
-                    rect.right() - 10.0,
-                    rect.top() + 10.0,
-                    &format!("{}月", dm.month_ganzhi),
-                    12.0,
-                    th.primary,
-                    Align2::RIGHT_TOP,
-                );
-                txt(
-                    p,
-                    rect.left() + 10.0,
-                    rect.top() + 32.0,
-                    &format!("农历{}", dm.lunar_month_short),
-                    11.5,
-                    th.text_dim,
-                    Align2::LEFT_TOP,
-                );
-                let terms: Vec<String> = almanac::terms_in_month(year, m)
-                    .into_iter()
-                    .map(|(d, n)| format!("{}日{}", d, n))
-                    .collect();
-                txt(
-                    p,
-                    rect.left() + 10.0,
-                    rect.bottom() - 9.0,
-                    &terms.join(" · "),
-                    10.5,
-                    if terms.is_empty() { th.text_weak } else { ZHU },
-                    Align2::LEFT_BOTTOM,
-                );
+                let terms = almanac::terms_in_month(year, m);
+                if narrow {
+                    txt(
+                        p,
+                        rect.left() + 8.0,
+                        rect.top() + 6.0,
+                        &format!("{}月", m),
+                        14.0,
+                        th.text,
+                        Align2::LEFT_TOP,
+                    );
+                    txt(
+                        p,
+                        rect.right() - 8.0,
+                        rect.top() + 8.0,
+                        &dm.month_ganzhi,
+                        10.5,
+                        th.primary,
+                        Align2::RIGHT_TOP,
+                    );
+                    txt(
+                        p,
+                        rect.left() + 8.0,
+                        rect.top() + 28.0,
+                        &format!("农历{}", dm.lunar_month_short),
+                        10.0,
+                        th.text_dim,
+                        Align2::LEFT_TOP,
+                    );
+                    let names = terms
+                        .iter()
+                        .map(|(_, n)| *n)
+                        .collect::<Vec<_>>()
+                        .join("·");
+                    txt(
+                        p,
+                        rect.left() + 8.0,
+                        rect.bottom() - 7.0,
+                        &names,
+                        9.0,
+                        if terms.is_empty() { th.text_weak } else { ZHU },
+                        Align2::LEFT_BOTTOM,
+                    );
+                } else {
+                    txt(
+                        p,
+                        rect.left() + 10.0,
+                        rect.top() + 8.0,
+                        &format!("{}月", m),
+                        15.0,
+                        th.text,
+                        Align2::LEFT_TOP,
+                    );
+                    txt(
+                        p,
+                        rect.right() - 10.0,
+                        rect.top() + 10.0,
+                        &format!("{}月", dm.month_ganzhi),
+                        12.0,
+                        th.primary,
+                        Align2::RIGHT_TOP,
+                    );
+                    txt(
+                        p,
+                        rect.left() + 10.0,
+                        rect.top() + 32.0,
+                        &format!("农历{}", dm.lunar_month_short),
+                        11.5,
+                        th.text_dim,
+                        Align2::LEFT_TOP,
+                    );
+                    let line = terms
+                        .iter()
+                        .map(|(d, n)| format!("{}日{}", d, n))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    txt(
+                        p,
+                        rect.left() + 10.0,
+                        rect.bottom() - 9.0,
+                        &line,
+                        10.5,
+                        if terms.is_empty() { th.text_weak } else { ZHU },
+                        Align2::LEFT_BOTTOM,
+                    );
+                }
                 if resp.clicked() {
                     hit = Some((year, m));
                 }

@@ -1121,12 +1121,20 @@ fn detail_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
         return;
     };
     let mut open = true;
+    // 窄屏（360 逻辑点）用整屏宽减边距，别让 660 宽的详解页跑出屏幕
+    let screen = ctx.screen_rect();
+    let narrow = screen.width() < 470.0;
+    let (w, h) = if narrow {
+        ((screen.width() - 16.0).max(300.0), (screen.height() - 70.0).max(320.0))
+    } else {
+        (660.0, 545.0)
+    };
     egui::Window::new(format!("第 {} 卦 {} · 详解", j.no, j.name))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(Vec2::new(660.0, 545.0))
+        .fixed_size(Vec2::new(w, h))
         .frame(
             egui::Frame::new()
                 .fill(th.card)
@@ -1138,7 +1146,7 @@ fn detail_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
             egui::ScrollArea::vertical()
                 .id_salt(("coin_detail", j.no))
                 .auto_shrink([false, false])
-                .max_height(482.0)
+                .max_height(if narrow { h - 70.0 } else { 482.0 })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add_space(4.0);
@@ -1183,16 +1191,33 @@ fn wall_window(ctx: &egui::Context, th: &Theme, st: &mut CoinState) {
         CoinKind::Jin => "卦象大全 · 六十四卦金钱课",
         CoinKind::Ling => "灵课大全 · 三十二课",
     };
-    // 一屏放得下就不滚：按行列数算窗体高度，别留一大片白
-    let (cols, rows, row_h) = match kind {
-        CoinKind::Jin => (4usize, 16usize, 24.0f32),
-        CoinKind::Ling => (3usize, 11usize, 24.0f32),
+    // 一屏放得下就不滚：按行列数算窗体高度，别留一大片白。
+    // 窄屏改两列（灵课也两列），一行塞四条会横着溢出屏幕。
+    let screen = ctx.screen_rect();
+    let narrow = screen.width() < 470.0;
+    let (cols, row_h) = match (kind, narrow) {
+        (CoinKind::Jin, false) => (4usize, 24.0f32),
+        (CoinKind::Ling, false) => (3usize, 24.0f32),
+        (_, true) => (2usize, 24.0f32),
     };
-    let w = match kind {
-        CoinKind::Jin => 740.0,
-        CoinKind::Ling => 580.0,
+    let n = match kind {
+        CoinKind::Jin => coin_data::JIN.len(),
+        CoinKind::Ling => coin_data::LING.len(),
     };
-    let h = 78.0 + rows as f32 * row_h + 64.0;
+    let rows = (n + cols - 1) / cols;
+    let w = if narrow {
+        (screen.width() - 16.0).max(300.0)
+    } else {
+        match kind {
+            CoinKind::Jin => 740.0,
+            CoinKind::Ling => 580.0,
+        }
+    };
+    let h = if narrow {
+        (78.0 + rows as f32 * row_h + 64.0).min(screen.height() - 60.0)
+    } else {
+        78.0 + rows as f32 * row_h + 64.0
+    };
     let cur = st.faces.clone();
     egui::Window::new(title)
         .open(&mut open)

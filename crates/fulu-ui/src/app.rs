@@ -151,6 +151,10 @@ pub trait FuluApp {
     }
     /// 主题变了（要重排布局/重绘贴图时用）
     fn on_theme_changed(&mut self) {}
+    /// 界面锁死浅色：墨水屏这种没有灰阶反转的屏，底部不给深浅开关
+    fn light_locked(&self) -> bool {
+        false
+    }
 }
 
 struct Shell<A: FuluApp> {
@@ -265,7 +269,15 @@ impl<A: FuluApp> eframe::App for Shell<A> {
                         }
                         let on = ts.mode == Mode::Light;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::chip(ui, &th, if on { "浅色" } else { "深色" }, on).clicked() {
+                            if self.app.light_locked() {
+                                // 墨屏锁浅色：只报状态，不给点
+                                if widgets::chip(ui, &th, "浅色", true).clicked() {
+                                    ts.mode = Mode::Light;
+                                    changed = true;
+                                }
+                            } else if widgets::chip(ui, &th, if on { "浅色" } else { "深色" }, on)
+                                .clicked()
+                            {
                                 ts.mode = ts.mode.toggled();
                                 changed = true;
                             }
@@ -304,7 +316,14 @@ impl<A: FuluApp> eframe::App for Shell<A> {
                         // 名称式：右对齐「主题 + 六个配色名 + 深浅」
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let on = ts.mode == Mode::Light;
-                            if widgets::chip(ui, &th, if on { "浅色" } else { "深色" }, on).clicked() {
+                            if self.app.light_locked() {
+                                if widgets::chip(ui, &th, "浅色", true).clicked() {
+                                    ts.mode = Mode::Light;
+                                    changed = true;
+                                }
+                            } else if widgets::chip(ui, &th, if on { "浅色" } else { "深色" }, on)
+                                .clicked()
+                            {
                                 ts.mode = ts.mode.toggled();
                                 changed = true;
                             }

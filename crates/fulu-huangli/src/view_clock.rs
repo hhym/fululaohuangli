@@ -122,10 +122,14 @@ fn chars_of(h: u32, m: u32, s: u32) -> Vec<char> {
 
 /// 数码管样式
 fn draw_digital(ui: &mut Ui, th: &Theme, hms: &[char]) {
-    let height = 100.0;
+    // 高度按可用宽度反算：6 位数 + 2 个冒号一共 4.08 份高，
+    // 否则窄屏（360 逻辑点）时整排数字会横着飙出卡片。
+    let narrow = fulu_ui::narrow(ui);
+    let gap = if narrow { 4.0 } else { 7.0 };
+    let avail = ui.available_width().max(140.0);
+    let height = ((avail - gap * 7.0) / 4.08).clamp(46.0, 100.0);
     let dw = height * 0.58;
     let cw = height * 0.30;
-    let gap = 7.0;
     let full = dw * 6.0 + cw * 2.0 + gap * 7.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(full, height), Sense::hover());
     let p = ui.painter();
@@ -156,10 +160,12 @@ fn draw_digital(ui: &mut Ui, th: &Theme, hms: &[char]) {
 
 /// 翻页样式：一位一张小卡，中间一道分界
 fn draw_flip(ui: &mut Ui, th: &Theme, hms: &[char]) {
-    let height = 96.0;
+    let narrow = fulu_ui::narrow(ui);
+    let gap = if narrow { 4.0 } else { 8.0 };
+    let avail = ui.available_width().max(140.0);
+    let height = ((avail - gap * 7.0) / 4.32).clamp(44.0, 96.0);
     let dw = height * 0.62;
     let cw = height * 0.30;
-    let gap = 8.0;
     let full = dw * 6.0 + cw * 2.0 + gap * 7.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(full, height), Sense::hover());
     let p = ui.painter();
@@ -290,13 +296,14 @@ pub fn clock_card(
                         *fold = !*fold;
                     }
                     if *fold {
+                        // 墨水屏一分钟才刷一次，别把秒摆出来装忙
+                        let txt = if crate::eink::on() {
+                            format!("{:02}:{:02}", now.hour(), now.minute())
+                        } else {
+                            format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
+                        };
                         ui.label(
-                            RichText::new(format!(
-                                "{:02}:{:02}:{:02}",
-                                now.hour(),
-                                now.minute(),
-                                now.second()
-                            ))
+                            RichText::new(txt)
                                 .size((th.fs_head * 0.86).max(15.0))
                                 .monospace()
                                 .color(th.text),

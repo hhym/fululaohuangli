@@ -327,27 +327,51 @@ impl Huangli {
         }
         let mut open = true;
         let mut chosen: Option<Option<usize>> = None;
+        // 窄屏别用 540 的定宽：屏幕只有 360，右边那截（套数/支数、关闭钮）会被裁掉
+        let screen = ctx.screen_rect();
+        let narrow_win = screen.width() < 470.0;
+        let (win_w, win_h) = if narrow_win {
+            ((screen.width() - 20.0).max(280.0), (screen.height() - 120.0).max(320.0))
+        } else {
+            (540.0, 500.0)
+        };
         egui::Window::new("选签谱")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .fixed_size(Vec2::new(540.0, 500.0))
+            .fixed_size(Vec2::new(win_w, win_h))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("搜").size(th.fs_small).color(th.text_weak));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.deck_q)
-                            .hint_text("套名，如 关帝 / 黄大仙 / 观音")
-                            .desired_width(280.0),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        widgets::hint(
-                            ui,
-                            th,
-                            &format!("{} 套 {} 支", signs::DECKS.len(), signs::total()),
+                    if narrow_win {
+                        let w = (ui.available_width() - 8.0).max(120.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.deck_q)
+                                .hint_text("套名，如 关帝 / 观音")
+                                .desired_width(w),
                         );
-                    });
+                    } else {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.deck_q)
+                                .hint_text("套名，如 关帝 / 黄大仙 / 观音")
+                                .desired_width(280.0),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            widgets::hint(
+                                ui,
+                                th,
+                                &format!("{} 套 {} 支", signs::DECKS.len(), signs::total()),
+                            );
+                        });
+                    }
                 });
+                if narrow_win {
+                    widgets::hint(
+                        ui,
+                        th,
+                        &format!("{} 套 · {} 支", signs::DECKS.len(), signs::total()),
+                    );
+                }
                 ui.add_space(6.0);
                 widgets::divider(ui, th);
                 ui.add_space(6.0);
@@ -355,7 +379,7 @@ impl Huangli {
                 egui::ScrollArea::vertical()
                     .id_salt(("sign_deck_list", self.picker_seq))
                     .auto_shrink([false, false])
-                    .max_height(400.0)
+                    .max_height(if narrow_win { win_h - 96.0 } else { 400.0 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         if q.is_empty() || "全部".contains(&q) || "all".contains(&q) {
@@ -597,31 +621,49 @@ impl Huangli {
         let mid = NaiveDate::from_ymd_opt(date.year(), date.month(), 15).unwrap_or(date);
         let d = almanac::for_date(mid);
         ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new(format!(
+            // 窄屏一行放不下四段，拆成两行
+            let text = if fulu_ui::narrow(ui) {
+                format!(
+                    "{}年{}月　{}月\n农历{}　第 {} 甲子",
+                    date.year(),
+                    date.month(),
+                    d.month_ganzhi,
+                    d.lunar_month_short,
+                    d.jiazi_month
+                )
+            } else {
+                format!(
                     "{}年{}月　{}月　农历{}　第 {} 甲子",
                     date.year(),
                     date.month(),
                     d.month_ganzhi,
                     d.lunar_month_short,
                     d.jiazi_month
-                ))
-                .size(th.fs_body)
-                .color(th.text),
-            );
+                )
+            };
+            ui.label(RichText::new(text).size(th.fs_body).color(th.text));
         });
     }
 
     /// 年历卡头
     fn year_head(&self, ui: &mut egui::Ui, th: &Theme, year: i32) {
         let first = NaiveDate::from_ymd_opt(year, 7, 1);
+        let narrow = fulu_ui::narrow(ui);
         let text = match first {
             Some(f) => {
                 let d = almanac::for_date(f);
-                format!(
-                    "{}　{}年　{}年（{}）　第 {} 甲子",
-                    d.huangdi, year, d.year_ganzhi, d.zodiac, d.jiazi_year
-                )
+                if narrow {
+                    // 窄屏拆两行：年号一行，干支/甲子一行，免得「甲子」孤零零掉下去
+                    format!(
+                        "{}　{}年\n{}年（{}）　第 {} 甲子",
+                        d.huangdi, year, d.year_ganzhi, d.zodiac, d.jiazi_year
+                    )
+                } else {
+                    format!(
+                        "{}　{}年　{}年（{}）　第 {} 甲子",
+                        d.huangdi, year, d.year_ganzhi, d.zodiac, d.jiazi_year
+                    )
+                }
             }
             None => format!("{}年", year),
         };
@@ -646,9 +688,15 @@ impl FuluApp for Huangli {
 
     fn footer_left(&self) -> Option<String> {
         let now = Local::now();
+        // 墨水屏一分钟刷一次，秒是假的
+        let t = if eink::on() {
+            now.format("%H:%M").to_string()
+        } else {
+            now.format("%H:%M:%S").to_string()
+        };
         Some(format!(
             "{} {} · {}（{}）",
-            now.format("%H:%M:%S"),
+            t,
             self.day.hour_text,
             self.day.zhishen,
             if self.day.huangdao { "吉" } else { "凶" }
@@ -668,6 +716,11 @@ impl FuluApp for Huangli {
             .iter()
             .map(|&i| (i, fulu_ui::palette::get(i).name.to_string()))
             .collect()
+    }
+
+    fn light_locked(&self) -> bool {
+        // 墨屏固定浅色纸面，深浅开关只是摆设
+        eink::on()
     }
 
     fn save_settings(&self, store: &mut Store) {
