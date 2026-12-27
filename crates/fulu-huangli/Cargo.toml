@@ -1,0 +1,44 @@
+[package]
+name = "fulu-huangli"
+description = "福禄老黄历：fulu-ui 的新外壳（农历 / 干支 / 节气 / 建除 / 时辰吉凶 / 签筒 / 铜钱卦）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+# 桌面走 src/main.rs；安卓由 cargo-apk 的 NativeActivity 调 lib 里的 android_main
+[lib]
+name = "fulu_huangli"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "fulu-huangli"
+path = "src/main.rs"
+
+[dependencies]
+fulu-ui = { path = "../fulu-ui" }
+egui = { workspace = true }
+eframe = { workspace = true }
+chrono = { workspace = true }
+lunar-lite = { workspace = true }
+image = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["android-native-activity"] }
+winit = { version = "0.30", default-features = false }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { workspace = true, features = ["wayland", "x11", "wgpu"] }
+
+# ---------------- 安卓打包（cargo apk build --release --target aarch64-linux-android） ----------------
+[package.metadata.android]
+package = "com.hhym.laohuangli"
+apk_name = "fululaohuangli"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+
+[package.metadata.android.application]
+label = "福禄老黄历"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34

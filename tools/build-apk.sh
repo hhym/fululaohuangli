@@ -46,7 +46,7 @@ export CARGO_APK_RELEASE_KEYSTORE="$KEYSTORE"
 export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$PASSWORD"
 
 # --lib 必加：包里同时有 bin（桌面）和 cdylib（安卓），不加 cargo-apk 会挑不出产物
-cargo apk build --lib --release "${CARGO_ARGS[@]}"
+cargo apk build -p fulu-huangli --lib --release "${CARGO_ARGS[@]}"
 
 APK="$ROOT/target/release/apk/fululaohuangli.apk"
 WORK="$(mktemp -d)"

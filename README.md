@@ -1,3 +1,13 @@
+## 0.6.18 · 新外壳（fulu-ui）移植到安卓
+
+android 分支从 0.6.18 起换成 fulu-framework 的工作区：`crates/fulu-ui`（外壳）+ `crates/fulu-huangli`（老黄历），桌面与安卓同一份代码。
+
+- **窄屏排版**：宽 < 470 逻辑点走手机版——标题收小、时钟卡样式按钮另行、时钟卡可「收起」成一行、日历卡头拆成「三个历 + 今天/前后翻」与「抽签/签本/铜钱卦/签筒」两行、签筒与铜钱卦的长行都改成可换行、底栏两行（状态 + 深浅 / 主题名三枚一行）
+- **安卓入口**：`src/lib.rs` 的 `android_main` 走 `fulu_ui::app::run_with`，把 `AndroidApp` 塞进 `NativeOptions.android_app`；桌面仍走 `main.rs` → `main_desktop()`
+- **中文字体**：先找系统字体（新增 `/system/fonts/NotoSansCJK*`、`DroidSansFallback` 等候选），找不到就用自带的 `NotoSansCJKsc-Subset.otf`
+- **墨水屏包**：`tools/build-apk.sh --eink`（`FLH_EINK=1`）→ 固定雾蓝岩灰浅色纸面、只留四套浅色、时钟数码管且默认收起、只按整分重绘、摇签/掷钱不做动画直接落定
+- 出包：`tools/build-apk.sh [--eink]`，产物 `target/release/apk/fululaohuangli.apk`（两个包同名，先 --eink 拷走再出普通包）
+
 # 福禄老黄历 · fululaohuangli
 
 用 Rust + egui 写的桌面万年历 / 老黄历，纯本地计算，不联网、不联网查询黄历。

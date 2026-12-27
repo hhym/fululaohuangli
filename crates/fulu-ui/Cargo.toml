@@ -1,0 +1,15 @@
+[package]
+name = "fulu-ui"
+description = "福禄桌面框架 — Rust + egui 桌面应用的通用底座（主题 / 卡片 / 配色 / 持久化 / CJK 字体 / 内嵌数据）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+egui = { workspace = true }
+eframe = { workspace = true }
+
+# eframe 的 wgpu 后端不自带图形 API 特性：Windows 上显式打开 dx12（老显卡可退到 WARP 软件光栅）
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["dx12", "wgsl"] }
